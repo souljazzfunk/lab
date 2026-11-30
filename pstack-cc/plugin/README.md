@@ -2,6 +2,6 @@
 
 **Generated. Do not edit.** Built by `pstack-cc/build.py` from `vendor/pstack`.
 
-- Upstream: https://github.com/cursor/plugins.git (`pstack/` at `b7b93c36be9bcc36a74db438e0fd385d660bc559`, 2026-11-26T01:04:53-08:00)
+- Upstream: https://github.com/cursor/plugins.git (`pstack/` at `4d5593ed7f5d978ab643800443aad3d8c131d289`, 2026-11-28T23:18:32-06:00)
 - What changed for Claude Code: see `claude-code.md`
 - License: MIT, see `LICENSE` (upstream author: Lauren Tan)
