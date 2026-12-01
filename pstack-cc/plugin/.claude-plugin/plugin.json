@@ -1,6 +1,6 @@
 {
   "name": "pstack",
-  "version": "0.15.49-cc.4d5593e.6837643",
+  "version": "0.15.50-cc.43fc4fd.b8128d5",
   "description": "if you want to go fast, go deep first. pstack helps you write less, but higher quality code. rigorous agent workflows you can parallelize with confidence. (Claude Code conversion of the Cursor plugin.)",
   "author": {
     "name": "Lauren Tan"
