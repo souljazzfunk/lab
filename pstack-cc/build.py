@@ -115,6 +115,7 @@ RULES = [
     Rule("~/.cursor/skills/", "~/.claude/skills/"),
     Rule("~/.cursor/plugins/", "~/.claude/plugins/"),
     Rule(".cursor/skills/", ".claude/skills/"),
+    Rule(".cursor/rules/", ".claude/rules/"),
     Rule(".cursor/worktrees", ".claude/worktrees"),
     Rule("Task tool", "Agent tool"),
     Rule(r"\bTask subagent", "Agent-tool subagent", regex=True),
