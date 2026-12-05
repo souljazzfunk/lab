@@ -9,7 +9,7 @@ description: 上流の自動同期(pstack・yomiyasu・simple-english)が止ま�
 
 | 対象 | ワークフロー(JST) | 失敗の issue の title | 自動 PR のブランチ | 検査 |
 |---|---|---|---|---|
-| pstack | `pstack-upstream-sync.yml`(8:47) | `pstack 上流の同期: build が失敗しました` | `automation/pstack-upstream-sync` | `pstack-cc.yml` |
+| pstack | `pstack-upstream-sync.yml`(8:47) | `pstack 上流の同期: build が失敗しました` | `automation/pstack-upstream-sync` | `pstack-cc.yml` と `pstack-devin.yml` |
 | yomiyasu | `yomiyasu-upstream-sync.yml`(8:52) | `yomiyasu 上流の同期: 取り込みが失敗しました` | `automation/yomiyasu-upstream-sync` | `yomiyasu.yml` |
 | simple-english | `simple-english-upstream-sync.yml`(8:57) | `simple-english 上流の同期: 取り込みが失敗しました` | `automation/simple-english-upstream-sync` | `simple-english.yml` |
 
@@ -42,15 +42,18 @@ GitHub は MCP の `mcp__github__*` ツールで触る(`gh` は使えない)。�
 
 ### pstack
 
-- 取り込み: `pstack-cc/sync-upstream.sh` → `python3 pstack-cc/build.py`
-- **build 失敗**: build は Cursor 固有の記述 (`CURSOR_ONLY_PATTERNS`) が出力に残ったときだけ止まり、そのファイルと行を表示する。上流側の文を `git diff vendor/pstack/<ファイル>` で確かめ、その記述が消えるように `build.py` の `RULES` を直す(既存のルールを新しい文に合わせるか、ルールを足す)。Claude Code での意味(`pstack-cc/claude-code.md` の対応表)は変えない。警告に出た「どこにも当たらなくなったルール」は消す。
-- **overrides の上流版が変わった**: `git diff` で上流の変更点を見て、`pstack-cc/overrides/` の同じファイルに反映する。
+- 取り込み: `pstack-cc/sync-upstream.sh` → `python3 pstack-cc/build.py` → `python3 pstack-devin/build.py`
+- **build 失敗**: pstack-cc は Cursor 固有の記述 (`CURSOR_ONLY_PATTERNS`) が出力に残ったとき、pstack-devin は Cursor/Claude Code 固有の記述 (`FORBIDDEN_PATTERNS`) が残ったときに止まり、そのファイルと行を表示する。上流側の文を `git diff vendor/pstack/<ファイル>` で確かめ、失敗した build の `RULES` (`pstack-cc/build.py` または `pstack-devin/build.py`) を直して記述が消えるようにする(既存のルールを新しい文に合わせるか、ルールを足す)。pstack-cc では Claude Code での意味(`pstack-cc/claude-code.md` の対応表)、pstack-devin では Devin での意味(`pstack-devin/devin.md` のマッピング)を変えない。警告に出た「どこにも当たらなくなったルール」は消す。
+- **overrides の上流版が変わった**: `git diff` で上流の変更点を見て、`pstack-cc/overrides/` または `pstack-devin/overrides/` の同じファイルに反映する。pstack-devin の置き換えは `pstack-devin/devin.md` のマッピングの意味に合わせる。
 - **スキルが増えた・消えた**: `pstack-cc/docs/skill-map.{ja,en}.md` のスキル数(`ls pstack-cc/plugin/skills | wc -l`)と、名前の出てくる箇所を直す。消えたスキルを `build.py` の `MODEL_INVOCABLE` などが参照していたら外す。
 - 検査:
   ```bash
   python3 pstack-cc/build.py --check
   python3 -m unittest discover -s pstack-cc -p 'test_*.py'
   python3 -m venv "$TMPDIR/ruff" && "$TMPDIR/ruff/bin/pip" install -q ruff==0.15.8 && "$TMPDIR/ruff/bin/ruff" check pstack-cc/
+  python3 pstack-devin/build.py --check
+  python3 -m unittest discover -s pstack-devin -p 'test_*.py'
+  "$TMPDIR/ruff/bin/ruff" check pstack-devin/
   claude plugin validate --strict pstack-cc/plugin
   ```
 

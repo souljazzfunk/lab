@@ -43,11 +43,11 @@ jobs:
             echo "上流に更新はありません($new)"
             echo "changed=false" >> "$GITHUB_OUTPUT"
           elif git fetch -q origin "$BRANCH" 2>/dev/null \
-            && git show "FETCH_HEAD:pstack-cc/UPSTREAM" | grep -qx "commit: $new"; then
+            && git show "FETCH_HEAD:pstack-cc/UPSTREAM" | grep -x "commit: $new" >/dev/null; then
             echo "$new は取り込み済みの PR がすでにあります"
             echo "changed=false" >> "$GITHUB_OUTPUT"
           elif gh issue list --state open --search "in:title \"$ISSUE_TITLE\"" --json body,comments \
-            --jq '.[] | .body, .comments[].body' | grep -q "$new"; then
+            --jq '.[] | .body, .comments[].body' | grep "$new" >/dev/null; then
             echo "$new の build 失敗は issue に記録済みです"
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
@@ -58,7 +58,7 @@ jobs:
       - name: 古くなった自動の PR を閉じる
         if: steps.sync.outputs.old == steps.sync.outputs.new
         run: |
-          if gh pr view "$BRANCH" --json state --jq .state 2>/dev/null | grep -qx OPEN; then
+          if gh pr view "$BRANCH" --json state --jq .state 2>/dev/null | grep -x OPEN >/dev/null; then
             gh pr close "$BRANCH" --delete-branch --comment "main が上流 \`${{ steps.sync.outputs.new }}\` に追いついたので閉じます。"
           fi
 
@@ -67,21 +67,43 @@ jobs:
         if: steps.sync.outputs.changed == 'true'
         run: |
           set +e
-          python3 pstack-cc/build.py > "$RUNNER_TEMP/build.log" 2>&1
-          status=$?
+          echo "=== pstack-cc/build.py ===" > "$RUNNER_TEMP/build.log"
+          python3 pstack-cc/build.py >> "$RUNNER_TEMP/build.log" 2>&1
+          cc_status=$?
+          echo "=== pstack-devin/build.py ===" >> "$RUNNER_TEMP/build.log"
+          python3 pstack-devin/build.py >> "$RUNNER_TEMP/build.log" 2>&1
+          devin_status=$?
           cat "$RUNNER_TEMP/build.log"
-          echo "ok=$([ "$status" -eq 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          {
+            echo "cc_ok=$([ "$cc_status" -eq 0 ] && echo true || echo false)"
+            echo "devin_ok=$([ "$devin_status" -eq 0 ] && echo true || echo false)"
+            echo "ok=$([ "$cc_status" -eq 0 ] && [ "$devin_status" -eq 0 ] && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
 
       - name: build 失敗を issue に記録する
         if: steps.sync.outputs.changed == 'true' && steps.build.outputs.ok == 'false'
         env:
           NEW: ${{ steps.sync.outputs.new }}
+          CC_OK: ${{ steps.build.outputs.cc_ok }}
+          DEVIN_OK: ${{ steps.build.outputs.devin_ok }}
         run: |
           body="$RUNNER_TEMP/issue.md"
+          failed=""
+          if [ "$CC_OK" = false ]; then failed="\`pstack-cc/build.py\`"; fi
+          if [ "$DEVIN_OK" = false ]; then
+            if [ -n "$failed" ]; then failed="$failed と "; fi
+            failed="${failed}\`pstack-devin/build.py\`"
+          fi
           {
-            echo "上流 cursor/plugins の \`$NEW\` を取り込んだところ、\`pstack-cc/build.py\` が失敗しました。"
+            echo "上流 cursor/plugins の \`$NEW\` を取り込んだところ、$failed が失敗しました。"
             echo
-            echo "上流の新しい文に Cursor 固有の記述が入り、\`RULES\` で変換されないまま残りました。手元で \`pstack-cc/sync-upstream.sh\` → \`python3 pstack-cc/build.py\` を実行し、表示された記述が消えるように \`RULES\` を直してください。"
+            echo "手元で \`pstack-cc/sync-upstream.sh\` → \`python3 pstack-cc/build.py\` → \`python3 pstack-devin/build.py\` を実行し、失敗した build の \`RULES\` を直してください。"
+            if [ "$CC_OK" = false ]; then
+              echo "\`pstack-cc/build.py\` が失敗した場合は、表示された Cursor 固有の記述が消えるように \`pstack-cc/build.py\` の \`RULES\` を直してください。"
+            fi
+            if [ "$DEVIN_OK" = false ]; then
+              echo "\`pstack-devin/build.py\` が失敗した場合は、表示された記述が消えるように \`pstack-devin/build.py\` の \`RULES\` を直してください(\`pstack-devin/devin.md\` のマッピングは変更しない)。"
+            fi
             echo
             echo "実行ログ: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo
@@ -108,10 +130,10 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898283+github-actions[bot]@users.noreply.github.com'
           git switch -c "$BRANCH"
-          git add -A vendor/pstack pstack-cc
+          git add -A vendor/pstack pstack-cc pstack-devin
           version="$(python3 -c 'import json; print(json.load(open("pstack-cc/plugin/.claude-plugin/plugin.json"))["version"])')"
           title="pstack-cc: pstack $version に追従"
-          git commit -q -m "$title" -m "cursor/plugins ${OLD:0:7} → ${NEW:0:7} を取り込み、pstack-cc/plugin/ を再生成"
+          git commit -q -m "$title" -m "cursor/plugins ${OLD:0:7} → ${NEW:0:7} を取り込み、pstack-cc/plugin/ と pstack-devin/plugin/ を再生成"
           git push --force origin "$BRANCH"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
@@ -119,7 +141,7 @@ jobs:
           removed="$(git diff --name-only --diff-filter=D HEAD~1 -- 'vendor/pstack/skills/*/SKILL.md' | cut -d/ -f4)"
           body="$RUNNER_TEMP/pr.md"
           {
-            echo "上流 pstack を cursor/plugins [\`${OLD:0:7}\`](https://github.com/cursor/plugins/commit/$OLD) → [\`${NEW:0:7}\`](https://github.com/cursor/plugins/commit/$NEW) に更新し、\`pstack-cc/plugin/\` を再生成した(毎日の自動同期)。"
+            echo "上流 pstack を cursor/plugins [\`${OLD:0:7}\`](https://github.com/cursor/plugins/commit/$OLD) → [\`${NEW:0:7}\`](https://github.com/cursor/plugins/commit/$NEW) に更新し、\`pstack-cc/plugin/\` と \`pstack-devin/plugin/\` を再生成した(毎日の自動同期)。"
             echo
             echo '## 変更されたファイル'
             echo '```'
@@ -140,19 +162,24 @@ jobs:
             if grep -q '^警告:' "$RUNNER_TEMP/build.log"; then
               echo
               echo '## どこにも当たらなくなった置き換えルール'
-              echo '上流から該当の文が消えたので、`pstack-cc/build.py` の `RULES` から消してよい(自動 merge は止めない)。'
+              echo "上流から該当の文が消えたので、表示された build の \`RULES\` から消してよい(自動 merge は止めない)。"
               echo '```'
-              sed -n '/^警告:/,$p' "$RUNNER_TEMP/build.log" | sed 1d | grep '^  '
+              awk '/^=== /{build=$0; printing=0; next} /^警告:/{print build; printing=1; print; next} printing && /^  /{print; next} {printing=0}' "$RUNNER_TEMP/build.log"
               echo '```'
             fi
             touched=""
-            for f in $(cd pstack-cc/overrides && find . -type f | sed 's|^\./||'); do
-              git diff --quiet HEAD~1 -- "vendor/pstack/$f" || touched="$touched $f"
+            seen=" "
+            for dir in pstack-cc/overrides pstack-devin/overrides; do
+              while IFS= read -r f; do
+                case "$seen" in *" $f "*) continue ;; esac
+                seen="$seen$f "
+                git diff --quiet HEAD~1 -- "vendor/pstack/$f" || touched="$touched $f"
+              done < <(find "$dir" -type f -printf '%P\n')
             done
             if [ -n "$touched" ]; then
               echo
               echo '## overrides の上流版が変わった'
-              echo "\`pstack-cc/overrides/\` で丸ごと差し替えているファイルの上流版が変わった。変更点を手で反映すること。"
+              echo "\`pstack-cc/overrides/\` または \`pstack-devin/overrides/\` で丸ごと差し替えているファイルの上流版が変わった。変更点を手で反映すること。"
               for f in $touched; do echo "- \`vendor/pstack/$f\`"; done
             fi
             echo
@@ -165,7 +192,7 @@ jobs:
             fi
           } > "$body"
 
-          if gh pr view "$BRANCH" --json state --jq .state 2>/dev/null | grep -qx OPEN; then
+          if gh pr view "$BRANCH" --json state --jq .state 2>/dev/null | grep -x OPEN >/dev/null; then
             gh pr edit "$BRANCH" --title "$title" --body-file "$body"
           else
             gh pr create --base "${{ github.event.repository.default_branch }}" --head "$BRANCH" \
@@ -176,6 +203,7 @@ jobs:
             echo "auto=false" >> "$GITHUB_OUTPUT"
             # GITHUB_TOKEN で作った PR では pull_request のワークフローが動かないので、検査を明示的に起動する
             gh workflow run pstack-cc.yml --ref "$BRANCH"
+            gh workflow run pstack-devin.yml --ref "$BRANCH"
           else
             echo "auto=true" >> "$GITHUB_OUTPUT"
           fi
@@ -188,8 +216,15 @@ jobs:
     with:
       ref: ${{ needs.sync.outputs.sha }}
 
+  check-devin:
+    needs: sync
+    if: needs.sync.outputs.auto == 'true'
+    uses: ./.github/workflows/pstack-devin.yml
+    with:
+      ref: ${{ needs.sync.outputs.sha }}
+
   merge:
-    needs: [sync, check]
+    needs: [sync, check, check-devin]
     runs-on: ubuntu-24.04
     steps:
       - name: merge する
