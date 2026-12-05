@@ -1,0 +1,34 @@
+name: pstack-devin
+
+on:
+  pull_request:
+    paths:
+      - 'pstack-devin/**'
+      - 'vendor/pstack/**'
+      - '.github/workflows/pstack-devin.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'pstack-devin/**'
+      - 'vendor/pstack/**'
+      - '.github/workflows/pstack-devin.yml'
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: コードの検査（ruff と shellcheck）
+        run: |
+          pip install ruff==0.15.8
+          ruff check pstack-devin/
+          command -v shellcheck || sudo apt-get install -y -q shellcheck
+          shellcheck pstack-devin/setup.sh
+      - name: 変換の単体テスト
+        run: python3 -m unittest discover -s pstack-devin -p 'test_*.py'
+      - name: 生成物が最新か
+        run: python3 pstack-devin/build.py --check
