@@ -216,3 +216,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Node / Bun dependencies (e.g. watch-pr scripts)
+node_modules/
