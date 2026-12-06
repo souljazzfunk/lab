@@ -281,13 +281,19 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
 
 test('automatically reconnects after server restart, restores both tabs, and redirects on authentication failure', async (t) => {
   const dataDir = await mkdtemp(path.join(homedir(), '.retrobrowse-test-'));
+  const firstTabWidths = [];
   const fixture = http.createServer((req, res) => {
+    if (req.url.startsWith('/viewport?')) {
+      firstTabWidths.push(Number(new URL(req.url, 'http://localhost').searchParams.get('width')));
+      return res.writeHead(204).end();
+    }
     res.setHeader('Content-Type', 'text/html');
     res.end(req.url === '/second'
       ? '<title>Second tab</title><style>body { background: #008000; }</style>' +
         '<a href="/oversized#' + 'x'.repeat(4096) + '" target="_blank">Oversized tab</a>'
       : '<title>First tab</title><style>body { background: #ff0000; }</style>' +
-        '<a href="/second" target="_blank">Second tab</a>');
+        '<a href="/second" target="_blank">Second tab</a>' +
+        (req.url === '/' ? '<script>fetch("/viewport?width=" + innerWidth)</script>' : ''));
   });
   await new Promise((resolve) => fixture.listen(0, '127.0.0.1', resolve));
   let app, viewer;
@@ -301,7 +307,7 @@ test('automatically reconnects after server restart, restores both tabs, and red
   const port = app.server.address().port;
   const target = 'http://127.0.0.1:' + fixture.address().port;
   viewer = await chromium.launch({ executablePath, chromiumSandbox: true });
-  const context = await viewer.newContext({ viewport: { width: 1024, height: 768 }, userAgent: ios12, hasTouch: true });
+  const context = await viewer.newContext({ viewport: { width: 768, height: 1024 }, userAgent: ios12, hasTouch: true });
   const page = await context.newPage();
   await page.goto('http://127.0.0.1:' + port);
   await page.getByLabel('サーバーのパスワード').fill('test password');
@@ -334,6 +340,7 @@ test('automatically reconnects after server restart, restores both tabs, and red
   await otherViewer.close();
   await page.evaluate(() => { window.restartMarker = true; });
 
+  assert.deepEqual(firstTabWidths, [768]);
   await app.close();
   await page.getByText('再接続中…', { exact: true }).waitFor();
   app = await startServer({ port, password: 'test password', dataDir, executablePath });
@@ -345,6 +352,8 @@ test('automatically reconnects after server restart, restores both tabs, and red
     const pixel = document.querySelector('canvas').getContext('2d').getImageData(100, 100, 1, 1).data;
     return pixel[0] < 30 && pixel[1] > 100 && pixel[2] < 30;
   });
+  await until(() => firstTabWidths.length === 2, 'restored background tab initial viewport');
+  assert.deepEqual(firstTabWidths, [768, 768]);
   await tabs.click();
   await page.getByRole('button', { name: target + '/', exact: true }).click();
   await page.waitForFunction((url) => document.querySelector('#address').value === url, target + '/');

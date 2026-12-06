@@ -149,10 +149,11 @@ async function runSession(ws, dpr, launch) {
         activate(restored[index]);
         await Promise.all(restored.map(async (tab, i) => {
           const url = restoreEntries[i];
+          await tab.prepared;
+          if (tab !== active) await tab.page.setViewportSize(viewport).catch(() => {});
           if (url === 'about:blank') return;
           tab.restoredUrl = url;
           tab.fresh = false;
-          await tab.prepared;
           await tab.page.goto(url, { waitUntil: 'commit' }).catch(() => {});
         }));
       } finally {
