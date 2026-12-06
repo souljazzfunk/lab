@@ -213,20 +213,27 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
     userAgent = req.headers['user-agent'];
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.end(`<!doctype html><style>body { background: #008000; height: 6000px; }
-      input { position: absolute; top: 50px; left: 50px; }</style>
-      <input><script>
+      input { position: absolute; top: 50px; left: 50px; }
+      aside { position: fixed; inset: 0 0 0 345px; overflow: auto; overscroll-behavior: contain; }
+      aside div { height: 5000px; }</style>
+      <input><aside hidden><div></div></aside><script>
         const reportLayout = () => fetch('/layout?value=' + encodeURIComponent(JSON.stringify({
           width: innerWidth, screenWidth: screen.width, dpr: devicePixelRatio,
           touchPoints: navigator.maxTouchPoints
         })));
         reportLayout();
         window.addEventListener('resize', reportLayout);
+        const panel = document.querySelector('aside');
         const reportMotion = () => fetch('/motion?value=' + encodeURIComponent(JSON.stringify({
-          scale: visualViewport.scale, top: visualViewport.pageTop, scroll: scrollY
+          scale: visualViewport.scale, top: visualViewport.pageTop, scroll: scrollY, panel: panel.scrollTop
         })));
         window.addEventListener('scroll', reportMotion);
-        visualViewport.addEventListener('resize', reportMotion);
+        visualViewport.addEventListener('resize', () => {
+          panel.hidden = visualViewport.scale === 1;
+          reportMotion();
+        });
         visualViewport.addEventListener('scroll', reportMotion);
+        panel.addEventListener('scroll', reportMotion);
         const expected = 'テスト' + ${JSON.stringify(pasteBlock)}.repeat(50).slice(0, -1);
         const field = document.querySelector('input');
         field.addEventListener('input', () => {
@@ -313,14 +320,32 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   await touch('touchStart', [[280, 320], [380, 320]]);
   await touch('touchMove', [[280, 220], [380, 220]]);
   await touch('touchEnd', []);
-  await until(() => motion.find((event) => event.scale > 1.9 && event.top >= zoomed.top + 45), 'remote two-finger pan');
+  const panned = await until(() => motion.find((event) => event.scale > 1.9 && event.top >= zoomed.top + 45), 'remote two-finger pan');
+
+  await touch('touchStart', [[150, 320]]);
+  await touch('touchMove', [[150, 220]]);
+  await touch('touchEnd', []);
+  const dragged = await until(() => motion.slice(motion.indexOf(panned) + 1)
+    .find((event) => event.top > panned.top), 'zoomed drag scroll');
+  assert.ok(Math.abs(dragged.top - panned.top - 50) <= 2);
+
+  const down = page.getByRole('button', { name: 'ページを下にスクロール' });
+  const up = page.getByRole('button', { name: 'ページを上にスクロール' });
+  const zoomedStep = Math.round(screen.height / 2 * 0.85);
+  await down.tap();
+  const zoomedDown = await until(() => motion.slice(motion.indexOf(dragged) + 1)
+    .find((event) => Math.abs(event.top - dragged.top - zoomedStep) <= 2), 'zoomed page down');
+  assert.equal(zoomedDown.panel, 0);
+  await up.tap();
+  await until(() => motion.slice(motion.indexOf(zoomedDown) + 1)
+    .find((event) => Math.abs(event.top - dragged.top) <= 2), 'zoomed page up');
+
   await touch('touchStart', [[230, 320], [430, 320]]);
   await touch('touchMove', [[290, 320], [370, 320]]);
   await touch('touchEnd', []);
   const unzoomed = await until(() => motion.find((event) => event.scale === 1), 'remote return to normal scale');
 
   const step = Math.round(screen.height * 0.85);
-  const down = page.getByRole('button', { name: 'ページを下にスクロール' });
   await down.tap();
   const scrolled = await until(() => motion.find((event) => event.scroll >= unzoomed.scroll + step), 'one page down');
   const box = await down.boundingBox();

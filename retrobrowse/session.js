@@ -234,6 +234,28 @@ async function runSession(ws, dpr, launch, bookmarks) {
     }
   }
 
+  async function panViewport(page, dx, dy) {
+    await page.evaluate(({ dx, dy }) => {
+      const visible = window.visualViewport;
+      const root = document.scrollingElement;
+      if (!visible || !root) return;
+      const x = Math.max(0, Math.min(root.scrollWidth - visible.width, visible.pageLeft + dx));
+      const y = Math.max(0, Math.min(root.scrollHeight - visible.height, visible.pageTop + dy));
+      const target = document.createElement('span');
+      target.style.cssText = 'all: initial; position: absolute; left: 0; top: 0; width: 1px; height: 1px; visibility: hidden';
+      document.documentElement.append(target);
+      try {
+        const { left, top } = target.getBoundingClientRect();
+        target.style.left = (x - scrollX - left) + 'px';
+        target.style.top = (y - scrollY - top) + 'px';
+        // Align a target outside page content so Chromium scrolls the root visual viewport.
+        target.scrollIntoView({ block: 'start', inline: 'start', behavior: 'instant' });
+      } finally {
+        target.remove();
+      }
+    }, { dx, dy });
+  }
+
   async function pinch(tab, msg) {
     if (!Number.isFinite(msg.factor) || msg.factor <= 0) return;
     const cdp = await tab.cdp;
@@ -382,6 +404,7 @@ async function runSession(ws, dpr, launch, bookmarks) {
       case 'scroll': {
         const { x, y } = point();
         await page.mouse.move(x, y);
+        // Wheel deltas are layout CSS pixels; the client sends distances in the zoomed image.
         await page.mouse.wheel(clamp(msg.dx, 0, -1600, 1600) / tab.scale, clamp(msg.dy, 0, -1600, 1600) / tab.scale);
         break;
       }
@@ -391,9 +414,14 @@ async function runSession(ws, dpr, launch, bookmarks) {
         const visible = await page.evaluate(() => ({
           width: window.visualViewport?.width || innerWidth,
           height: window.visualViewport?.height || innerHeight,
+          scale: window.visualViewport?.scale || 1,
         }));
-        await page.mouse.move(visible.width / 2, visible.height / 2);
-        await page.mouse.wheel(0, Math.round(visible.height * 0.85) * msg.direction);
+        const dy = Math.round(visible.height * 0.85) * msg.direction;
+        if (visible.scale > 1) await panViewport(page, 0, dy);
+        else {
+          await page.mouse.move(visible.width / 2, visible.height / 2);
+          await page.mouse.wheel(0, dy);
+        }
         break;
       }
       case 'text':
