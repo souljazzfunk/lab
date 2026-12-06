@@ -243,14 +243,16 @@ test('relays native dialogs to the viewer and returns accept, cancel and prompt 
   t.after(() => viewer.close());
   const page = await viewer.newPage();
   const dialogs = [];
+  const fixtureOrigin = 'http://127.0.0.1:' + fixture.address().port;
+  const prefix = '[' + fixtureOrigin + '] のメッセージ:\n';
   page.on('dialog', (dialog) => {
     dialogs.push([dialog.type(), dialog.message(), dialog.defaultValue()]);
-    if (['Cancel?', 'Dismiss?'].includes(dialog.message())) return dialog.dismiss();
+    if ([prefix + 'Cancel?', prefix + 'Dismiss?'].includes(dialog.message())) return dialog.dismiss();
     return dialog.accept(dialog.type() === 'prompt' ? '日本語の回答' : undefined);
   });
   await page.goto('http://127.0.0.1:' + app.server.address().port);
   await page.getByText('接続済み', { exact: true }).waitFor();
-  await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port);
+  await page.locator('#address').fill(fixtureOrigin + '/path?query=private');
   await page.locator('#address').press('Enter');
   await page.waitForFunction(() => {
     const pixel = document.querySelector('canvas').getContext('2d').getImageData(10, 10, 1, 1).data;
@@ -261,11 +263,11 @@ test('relays native dialogs to the viewer and returns accept, cancel and prompt 
     await until(() => answers.length > i, 'remote modal answer ' + i);
   }
   assert.deepEqual(dialogs, [
-    ['alert', 'Notice', ''],
-    ['confirm', 'Continue?', ''],
-    ['confirm', 'Cancel?', ''],
-    ['prompt', 'Name?', 'Initial value'],
-    ['prompt', 'Dismiss?', 'Unused value'],
+    ['alert', prefix + 'Notice', ''],
+    ['confirm', prefix + 'Continue?', ''],
+    ['confirm', prefix + 'Cancel?', ''],
+    ['prompt', prefix + 'Name?', 'Initial value'],
+    ['prompt', prefix + 'Dismiss?', 'Unused value'],
   ]);
   assert.deepEqual(answers, ['alert returned', true, false, '日本語の回答', null]);
 });

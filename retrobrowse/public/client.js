@@ -58,11 +58,13 @@
   }
 
   function showDialog(msg) {
+    var source = !msg.origin || msg.origin === 'null' ? '表示元不明' : msg.origin;
+    var message = '[' + source + '] のメッセージ:\n' + msg.message;
     var accepted = true;
-    if (msg.kind === 'alert') window.alert(msg.message);
-    else if (msg.kind === 'confirm') accepted = window.confirm(msg.message);
+    if (msg.kind === 'alert') window.alert(message);
+    else if (msg.kind === 'confirm') accepted = window.confirm(message);
     else if (msg.kind === 'prompt') {
-      var value = window.prompt(msg.message, msg.defaultValue);
+      var value = window.prompt(message, msg.defaultValue);
       accepted = value !== null;
       if (accepted) eachTextChunk(value, function (part) {
         send('dialog-answer', { id: msg.id, value: part });

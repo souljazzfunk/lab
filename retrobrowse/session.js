@@ -44,8 +44,9 @@ async function runSession(ws, dpr, launch) {
       return dialog.dismiss().catch(() => {});
     }
     const id = ++dialogId;
+    const origin = new URL(page.url()).origin;
     pendingDialog = { dialog, id, parts: [], size: 0 };
-    send({ type: 'dialog', id, kind, message: dialog.message(), defaultValue: dialog.defaultValue() });
+    send({ type: 'dialog', id, kind, origin, message: dialog.message(), defaultValue: dialog.defaultValue() });
   }
 
   function answerDialog(msg) {
