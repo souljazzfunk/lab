@@ -27,6 +27,7 @@ function destination(value) {
 async function runSession(ws, dpr, launch) {
   let browser, page, viewport, frame, stream, pendingResize = false;
   let state = '', queue = Promise.resolve(), queued = 0, closed = false;
+  let dialogId = 0, pendingDialog;
   const send = (msg) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   };
@@ -36,6 +37,35 @@ async function runSession(ws, dpr, launch) {
   };
   ws.once('close', close);
   const disconnected = new Promise((resolve) => ws.once('close', resolve));
+
+  function relayDialog(dialog) {
+    const kind = dialog.type();
+    if (!['alert', 'confirm', 'prompt'].includes(kind) || ws.readyState !== WebSocket.OPEN) {
+      return dialog.dismiss().catch(() => {});
+    }
+    const id = ++dialogId;
+    pendingDialog = { dialog, id, parts: [], size: 0 };
+    send({ type: 'dialog', id, kind, message: dialog.message(), defaultValue: dialog.defaultValue() });
+  }
+
+  function answerDialog(msg) {
+    if (!pendingDialog || msg.id !== pendingDialog.id) return;
+    const { dialog, parts } = pendingDialog;
+    const isPrompt = dialog.type() === 'prompt';
+    if (typeof msg.accepted !== 'boolean') {
+      if (isPrompt && typeof msg.value === 'string' && msg.value.length <= 4096) {
+        pendingDialog.size += msg.value.length;
+        if (pendingDialog.size <= 1024 * 1024) parts.push(msg.value);
+      }
+      return;
+    }
+    const exceeded = pendingDialog.size > 1024 * 1024;
+    pendingDialog = null;
+    if (exceeded) send({ type: 'error', message: 'ダイアログの入力が長すぎます。' });
+    const action = msg.accepted && !exceeded ?
+      dialog.accept(isPrompt ? parts.join('') : undefined) : dialog.dismiss();
+    action.catch(() => {});
+  }
 
   // Page-script-free focus detection also handles cross-origin frames.
   async function reportState() {
@@ -143,7 +173,7 @@ async function runSession(ws, dpr, launch) {
     });
     page = await context.newPage();
     page.setDefaultNavigationTimeout(10000);
-    page.on('dialog', (dialog) => dialog.dismiss().catch(() => {}));
+    page.on('dialog', relayDialog);
     page.on('popup', (popup) => popup.close().catch(() => {}));
     page.on('close', () => { if (!closed) ws.close(1011); });
     if (closed) return;
@@ -152,6 +182,8 @@ async function runSession(ws, dpr, launch) {
       let msg;
       try { msg = JSON.parse(data); } catch { return; }
       if (!msg || typeof msg.type !== 'string') return;
+      // A native dialog can block the page operation at the front of the queue.
+      if (msg.type === 'dialog-answer') return answerDialog(msg);
       const acknowledgedInput = msg.ack === true && (msg.type === 'text' || msg.type === 'key');
       // Keep a slot available for the client's single acknowledged input.
       if (queued >= (acknowledgedInput ? 49 : 48)) return;

@@ -209,3 +209,63 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
     return canvas.width === 768 && canvas.height === document.getElementById('screen').clientHeight;
   });
 });
+
+test('relays native dialogs to the viewer and returns accept, cancel and prompt text to the remote site', async (t) => {
+  const answers = [];
+  const fixture = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/answer') {
+      answers.push(JSON.parse(url.searchParams.get('value')));
+      return res.writeHead(204).end();
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end(`<!doctype html><style>body { background: #008000; }
+      button { position: absolute; top: 50px; left: 50px; width: 100px; height: 40px; }</style>
+      <button>Dialog</button><script>
+        const steps = [
+          () => { alert('Notice'); return 'alert returned'; },
+          () => confirm('Continue?'),
+          () => confirm('Cancel?'),
+          () => prompt('Name?', 'Initial value'),
+          () => prompt('Dismiss?', 'Unused value')
+        ];
+        document.querySelector('button').onclick = () => {
+          const result = steps.shift()();
+          fetch('/answer?value=' + encodeURIComponent(JSON.stringify(result)));
+        };
+      </script>`);
+  });
+  await new Promise((resolve) => fixture.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => fixture.close(resolve)));
+  const app = await startServer({ port: 0, executablePath });
+  t.after(app.close);
+  const viewer = await chromium.launch({ executablePath, chromiumSandbox: true });
+  t.after(() => viewer.close());
+  const page = await viewer.newPage();
+  const dialogs = [];
+  page.on('dialog', (dialog) => {
+    dialogs.push([dialog.type(), dialog.message(), dialog.defaultValue()]);
+    if (['Cancel?', 'Dismiss?'].includes(dialog.message())) return dialog.dismiss();
+    return dialog.accept(dialog.type() === 'prompt' ? '日本語の回答' : undefined);
+  });
+  await page.goto('http://127.0.0.1:' + app.server.address().port);
+  await page.getByText('接続済み', { exact: true }).waitFor();
+  await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port);
+  await page.locator('#address').press('Enter');
+  await page.waitForFunction(() => {
+    const pixel = document.querySelector('canvas').getContext('2d').getImageData(10, 10, 1, 1).data;
+    return pixel[0] < 30 && pixel[1] > 100 && pixel[2] < 30;
+  });
+  for (let i = 0; i < 5; i++) {
+    await page.locator('canvas').click({ position: { x: 80, y: 60 } });
+    await until(() => answers.length > i, 'remote modal answer ' + i);
+  }
+  assert.deepEqual(dialogs, [
+    ['alert', 'Notice', ''],
+    ['confirm', 'Continue?', ''],
+    ['confirm', 'Cancel?', ''],
+    ['prompt', 'Name?', 'Initial value'],
+    ['prompt', 'Dismiss?', 'Unused value'],
+  ]);
+  assert.deepEqual(answers, ['alert returned', true, false, '日本語の回答', null]);
+});

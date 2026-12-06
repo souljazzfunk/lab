@@ -46,6 +46,31 @@
     flushInput();
   }
 
+  function eachTextChunk(value, callback) {
+    for (var start = 0; start < value.length;) {
+      // 4096 UTF-16 units fit the server limits even with JSON escaping.
+      var end = Math.min(start + 4096, value.length);
+      var last = value.charCodeAt(end - 1);
+      if (end < value.length && last >= 0xd800 && last <= 0xdbff) end--;
+      callback(value.slice(start, end));
+      start = end;
+    }
+  }
+
+  function showDialog(msg) {
+    var accepted = true;
+    if (msg.kind === 'alert') window.alert(msg.message);
+    else if (msg.kind === 'confirm') accepted = window.confirm(msg.message);
+    else if (msg.kind === 'prompt') {
+      var value = window.prompt(msg.message, msg.defaultValue);
+      accepted = value !== null;
+      if (accepted) eachTextChunk(value, function (part) {
+        send('dialog-answer', { id: msg.id, value: part });
+      });
+    }
+    send('dialog-answer', { id: msg.id, accepted: accepted });
+  }
+
   function resize() {
     document.body.style.height = window.innerHeight + 'px';
     send('resize', { width: screen.clientWidth, height: screen.clientHeight });
@@ -142,6 +167,8 @@
       } else if (msg.type === 'input-ack') {
         inputInFlight = false;
         flushInput();
+      } else if (msg.type === 'dialog') {
+        showDialog(msg);
       } else if (msg.type === 'error') {
         lastError = msg.message;
         status.textContent = lastError;
@@ -223,15 +250,9 @@
     // An empty field no longer contains the marker: the soft keyboard deleted it.
     if (typing.value === '') queueInput('key', { value: 'Backspace' });
     else {
-      var value = typing.value.replace(caretMarker, '');
-      for (var start = 0; start < value.length;) {
-        // 4096 UTF-16 units fit the server limits even with JSON escaping.
-        var end = Math.min(start + 4096, value.length);
-        var last = value.charCodeAt(end - 1);
-        if (end < value.length && last >= 0xd800 && last <= 0xdbff) end--;
-        queueInput('text', { value: value.slice(start, end) });
-        start = end;
-      }
+      eachTextChunk(typing.value.replace(caretMarker, ''), function (part) {
+        queueInput('text', { value: part });
+      });
     }
     resetTyping();
   }
