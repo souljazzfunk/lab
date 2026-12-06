@@ -1,0 +1,62 @@
+# RetroBrowse — 古い iPad 用のリモートブラウザ
+
+iPad mini 2 の iOS 12.5 Safari で開けなくなったサイトを、別の PC の Chromium で表示する試作です。iPad にアプリを入れず、Safari で RetroBrowse を開いて使います。PC は起動したままにしてください。
+
+## どう動くか
+
+iOS 12 時代の iPad では、別のブラウザアプリを入れても通常は OS が提供する WebKit を使うため、描画エンジンそのものの古さは解消しません（[App Store Review Guidelines 2.5.6](https://developer.apple.com/app-store/review/guidelines/#software-requirements)）。HTML を変換して送り直す方式も、JavaScript に依存するサイトでは互換性が落ちます。
+
+RetroBrowse は **サーバー側の Chromium でサイトを丸ごと実行**し、その画面だけを JPEG で iPad に送ります。iPad が実行するのは HTML/CSS と ES5 の操作画面だけです。タップやキー入力は同じ WebSocket で Chromium に転送します。接続ごとに別の Chromium を起動し、切断時に閉じます。画面が変わったときだけ JPEG を送信し、iPad の縦横の切り替えに合わせて表示領域を変更します。
+
+## 起動 — 自宅の PC / Mac（Docker）
+
+1. PC に [Docker](https://docs.docker.com/get-docker/) を用意し、このリポジトリの `retrobrowse/` に移動します。
+2. macOS / Linux のターミナルで以下を実行します。パスワードには自分で決めた長く推測されにくい文字列を入力してください。Sandbox を有効にしたまま Chromium を起動するため、Playwright の seccomp プロファイルを使います。
+
+   ```sh
+   docker build -t retrobrowse .
+   curl -fsSLO https://raw.githubusercontent.com/microsoft/playwright/v1.65.2/utils/docker/seccomp_profile.json
+   printf 'RetroBrowse password: '
+   read -rs RETROBROWSE_PASSWORD
+   printf '\n'
+   export RETROBROWSE_PASSWORD
+   docker run --rm --init --shm-size=1g \
+     --security-opt seccomp=seccomp_profile.json \
+     -e RETROBROWSE_PASSWORD -p 8080:8080 retrobrowse
+   ```
+
+3. iPad を PC と同じ信頼できる Wi‑Fi につなぎ、Safari で `http://PCのLAN内IPアドレス:8080/` を開きます（例: `http://192.168.1.20:8080/`）。パスワードを入力します。必要なら Safari の共有メニューで「ホーム画面に追加」します。
+
+PC 自身で使うだけなら Node.js 22 以降でも起動できます。既定では localhost のみ、パスワード不要です。Linux で Chromium のシステムライブラリが足りない場合は、`npx playwright install --with-deps chromium` を使ってください。Chromium の sandbox が使えない環境では無効化せず、上の Docker 手順を使用してください。
+
+```sh
+npm ci
+npx playwright install chromium
+npm start
+```
+
+ローカルでは `http://127.0.0.1:8080/` を開きます。Node で LAN 公開する場合は `RETROBROWSE_HOST=0.0.0.0` と `RETROBROWSE_PASSWORD` の両方を設定します。日本語が□になる場合は PC 側に日本語フォントを入れてください。Docker イメージには Noto CJK が入っています。
+
+### VPS で使う場合
+
+インターネットにポート 8080 を直接公開しないでください。Docker のポート指定を `-p 127.0.0.1:8080:8080` に変え、VPN や、iOS 12 が接続できる HTTPS リバースプロキシ経由で使います。HTTPS 終端を使う場合は Docker に `-e RETROBROWSE_SECURE_COOKIE=1` を追加します。プロキシでは元の `Host` と `Origin` を保持し、`/session` の WebSocket Upgrade を通してください。ログインの試行回数はアプリ内で制限していないので、プロキシでもアクセスを絞ってください。
+
+HTTP ではパスワード、画面、入力内容が LAN 上を暗号化されずに流れます。信頼できない回線では使わないでください。このサービスは自分用です。ログインできる人はサーバーから接続できるサイトを開けるため、第三者に提供せず、機密サービスやクラウドのメタデータへの通信をネットワーク側で遮断してください。
+
+## 操作と制限
+
+- 上部に URL または検索語を入力し、「開く」をタップします。戻る・進む・再読み込みも上部にあります。
+- ページをタップしてリンクや入力欄を選びます。ドラッグはスクロール、長押しは右クリック相当です（Safari 本来の長押しメニューは表示されません）。
+- 入力欄をタップしてキーボードが出ない場合は、上部の「入力」をタップしてください。iOS のソフトキーボードはサーバーからフォーカスの通知を受けただけでは開かないことがあります。日本語入力は変換確定後のテキストを送ります。
+- サーバー側 Chromium はモバイル系の UA を使います。サイトによっては自動操作検知で拒否されることがあります。画面共有方式のため、音声・DRM 動画・ダウンロード・別タブ・ファイル選択・ページ内のスクリーンリーダー操作には対応しません。動画や高速なアニメーションには不向きです。接続を終了すると、ログイン状態や履歴は残りません。
+- `RETROBROWSE_DPR=2` で高精細表示にできます（既定は 1）。CPU と通信量が増えるため、まずは既定値でお試しください。既定の同時接続は 2（`RETROBROWSE_MAX_SESSIONS`）、ポートは 8080（`PORT`）。
+
+## 開発時の確認
+
+```sh
+npm run lint    # クライアント JavaScript を ES5 として構文解析
+npm test        # Chromium とローカルサイトで WebSocket・JPEG・操作・ログインを確認
+node smoke.js https://github.com/microsoft/playwright /path/to/retrobrowse-shot.png
+```
+
+スモークテストは iPad の Safari 12 UA と 1024×768 の画面を設定したデスクトップ Chromium でクライアントを開きます。UA と画面サイズのみの代理確認で、iOS 12 Safari の実機確認とは異なります。

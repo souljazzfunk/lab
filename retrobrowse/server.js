@@ -1,0 +1,159 @@
+const http = require('node:http');
+const { randomBytes, createHash, timingSafeEqual } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const path = require('node:path');
+const { chromium } = require('playwright');
+const { WebSocket, WebSocketServer } = require('ws');
+const { runSession } = require('./session');
+
+const loopback = new Set(['127.0.0.1', '[::1]', '::1', 'localhost']);
+const authCookie = 'retrobrowse_session';
+const digest = (value) => createHash('sha256').update(value).digest();
+const assets = new Map([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/client.js', ['client.js', 'text/javascript; charset=utf-8']],
+  ['/style.css', ['style.css', 'text/css; charset=utf-8']],
+  ['/login', ['login.html', 'text/html; charset=utf-8']],
+]);
+const csp = "default-src 'self'; img-src 'self' blob:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+
+function httpHost(req) {
+  try {
+    const url = new URL('http://' + req.headers.host);
+    return url.host === req.headers.host || url.host + ':80' === req.headers.host ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+function sameOrigin(req, source = req.headers.origin) {
+  try {
+    const url = new URL(source);
+    const defaultPort = url.protocol === 'https:' ? ':443' : ':80';
+    return ['http:', 'https:'].includes(url.protocol) &&
+      (url.host === req.headers.host || url.host + defaultPort === req.headers.host);
+  } catch {
+    return false;
+  }
+}
+
+function startServer({
+  host = '127.0.0.1', port = 8080, password = '', secureCookie = false,
+  maxSessions = 2, dpr = 1, executablePath,
+} = {}) {
+  if (!loopback.has(host) && !password) {
+    throw new Error('RETROBROWSE_PASSWORD is required for a non-loopback bind');
+  }
+  if (!Number.isInteger(maxSessions) || maxSessions < 1) {
+    throw new Error('RETROBROWSE_MAX_SESSIONS must be a positive integer');
+  }
+  if (![1, 2].includes(dpr)) throw new Error('RETROBROWSE_DPR must be 1 or 2');
+  const token = randomBytes(32).toString('hex');
+  const passwordHash = digest(password);
+  const authorized = (req) => !password || (req.headers.cookie || '').split(';').some(
+    (part) => part.trim() === authCookie + '=' + token,
+  );
+  const validHost = (req) => {
+    const url = httpHost(req);
+    return url && (password || loopback.has(url.hostname));
+  };
+  const server = http.createServer(async (req, res) => {
+    res.setHeader('Content-Security-Policy', csp);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('Cache-Control', 'no-store');
+    const finish = (status, body = '') => res.writeHead(status).end(body);
+    if (!validHost(req)) return finish(403);
+    if (req.method === 'POST' && req.url === '/login' && password) {
+      if (!sameOrigin(req, req.headers.origin || req.headers.referer)) return finish(403);
+      const chunks = [];
+      let size = 0;
+      try {
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > 4096) return finish(413);
+          chunks.push(chunk);
+        }
+      } catch {
+        return;
+      }
+      const submitted = new URLSearchParams(Buffer.concat(chunks).toString()).get('password') || '';
+      if (!timingSafeEqual(digest(submitted), passwordHash)) {
+        res.setHeader('Location', '/login?error=1');
+        return finish(303);
+      }
+      res.setHeader('Set-Cookie', authCookie + '=' + token + '; Path=/; HttpOnly; SameSite=Strict' +
+        (secureCookie ? '; Secure' : ''));
+      res.setHeader('Location', '/');
+      return finish(303);
+    }
+    if (req.method !== 'GET') return finish(405);
+    const pathname = req.url.split('?')[0];
+    if (pathname === '/' && !authorized(req)) {
+      res.setHeader('Location', '/login');
+      return finish(303);
+    }
+    const asset = assets.get(pathname);
+    if (!asset) return finish(404);
+    res.setHeader('Content-Type', asset[1]);
+    finish(200, readFileSync(path.join(__dirname, 'public', asset[0])));
+  });
+
+  const wsServer = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });
+  const sessions = new Set();
+  server.on('upgrade', (req, socket, head) => {
+    if (req.url !== '/session' || !validHost(req) || !sameOrigin(req) || !authorized(req)) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    wsServer.handleUpgrade(req, socket, head, (ws) => {
+      ws.on('error', () => ws.terminate());
+      if (sessions.size >= maxSessions) {
+        ws.send(JSON.stringify({ type: 'error', message: '接続数の上限です。別の画面を閉じてください。' }));
+        ws.close(1013);
+        return;
+      }
+      let alive = true;
+      const heartbeat = setInterval(() => {
+        if (!alive) return ws.terminate();
+        alive = false;
+        ws.ping();
+      }, 30000);
+      ws.on('pong', () => { alive = true; });
+      ws.once('close', () => clearInterval(heartbeat));
+      const session = runSession(ws, dpr, () => chromium.launch({ executablePath, chromiumSandbox: true }));
+      sessions.add(session);
+      session.finally(() => sessions.delete(session));
+    });
+  });
+  const close = async () => {
+    for (const ws of wsServer.clients) ws.terminate();
+    await Promise.all([...sessions, new Promise((resolve) => server.close(resolve))]);
+    wsServer.close();
+  };
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => resolve({ server, close }));
+  });
+}
+
+if (require.main === module) {
+  startServer({
+    host: process.env.RETROBROWSE_HOST || '127.0.0.1',
+    port: Number(process.env.PORT || 8080),
+    password: process.env.RETROBROWSE_PASSWORD,
+    secureCookie: process.env.RETROBROWSE_SECURE_COOKIE === '1',
+    maxSessions: Number(process.env.RETROBROWSE_MAX_SESSIONS || 2),
+    dpr: Number(process.env.RETROBROWSE_DPR || 1),
+    executablePath: process.env.RETROBROWSE_CHROMIUM || undefined,
+  }).then(({ server, close }) => {
+    console.log('RetroBrowse listening on', server.address());
+    process.once('SIGINT', close);
+    process.once('SIGTERM', close);
+  }).catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { startServer };

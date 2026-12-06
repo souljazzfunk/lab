@@ -1,0 +1,19 @@
+{
+  "name": "retrobrowse",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Remote Chromium viewer for iOS 12 Safari",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.js",
+    "lint": "acorn --ecma5 public/client.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "playwright": "1.65.2",
+    "ws": "8.23.1"
+  },
+  "devDependencies": {
+    "acorn": "8.19.0"
+  }
+}

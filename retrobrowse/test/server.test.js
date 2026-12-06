@@ -1,0 +1,177 @@
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const { setTimeout: delay } = require('node:timers/promises');
+const test = require('node:test');
+const { chromium } = require('playwright');
+const { WebSocket } = require('ws');
+const { startServer } = require('../server');
+
+async function until(fn, description) {
+  const end = Date.now() + 10000;
+  do {
+    const result = fn();
+    if (result) return result;
+    await delay(25);
+  } while (Date.now() < end);
+  assert.fail('Timed out waiting for ' + description);
+}
+
+function jpegSize(bytes) {
+  assert.equal(bytes.readUInt16BE(0), 0xffd8);
+  for (let i = 2; i + 8 < bytes.length; i += bytes.readUInt16BE(i + 2) + 2) {
+    if ([0xffc0, 0xffc2].includes(bytes.readUInt16BE(i))) {
+      return [bytes.readUInt16BE(i + 7), bytes.readUInt16BE(i + 5)];
+    }
+  }
+  assert.fail('No JPEG dimensions');
+}
+
+const executablePath = process.env.RETROBROWSE_CHROMIUM || undefined;
+const ios12 = 'Mozilla/5.0 (iPad; CPU OS 12_5_7 like Mac OS X) AppleWebKit/605.1.15 ' +
+  '(KHTML, like Gecko) Version/12.1.2 Mobile/15E148 Safari/604.1';
+
+test('requires a password on all interfaces and rejects unauthenticated or cross-origin sockets', async (t) => {
+  assert.throws(() => startServer({ host: '0.0.0.0' }), /PASSWORD is required/);
+  const { server, close } = await startServer({ port: 0, password: 'test password' });
+  t.after(close);
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const connect = (options) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(origin.replace('http:', 'ws:') + '/session', options);
+    ws.on('error', reject);
+    ws.on('open', () => { ws.terminate(); reject(new Error('Unexpected connection')); });
+  });
+  await assert.rejects(connect({ origin }), /403/);
+  const page = await fetch(origin, { redirect: 'manual' });
+  assert.equal(page.headers.get('location'), '/login');
+  const login = await fetch(origin + '/login', {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { referer: origin + '/login' },
+    body: new URLSearchParams({ password: 'test password' }),
+  });
+  assert.equal(login.status, 303);
+  assert.equal(login.headers.get('location'), '/');
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  await assert.rejects(connect({ origin: 'https://example.org', headers: { cookie } }), /403/);
+});
+
+test('resizes JPEGs and forwards navigation, taps, long press, scrolling and text over WebSocket', async (t) => {
+  const events = [];
+  const fixture = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/event') {
+      events.push(url.searchParams.get('value'));
+      return res.writeHead(204).end();
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end(`<!doctype html><meta charset="utf-8"><style>
+      body { background: #edb; height: 1800px; margin: 0; }
+      #field { position: absolute; left: 30px; top: 30px; width: 180px; height: 35px; }
+      #next { position: absolute; top: 85px; left: 30px; }
+    </style><input id="field"><a id="next" href="/next">Next</a><output></output><script>
+      const field = document.querySelector('input');
+      const output = document.querySelector('output');
+      const report = (value) => fetch('/event?value=' + encodeURIComponent(value));
+      field.addEventListener('click', () => report('clicked'));
+      field.addEventListener('input', () => {
+        output.value = field.value;
+        report(output.value);
+      });
+      document.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        report('long press');
+      });
+      document.addEventListener('scroll', () => { if (scrollY > 0) report('scrolled'); });
+    </script>`);
+  });
+  await new Promise((resolve) => fixture.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => fixture.close(resolve)));
+  const app = await startServer({ port: 0, dpr: 2, executablePath });
+  t.after(app.close);
+  const port = app.server.address().port;
+  const origin = 'http://127.0.0.1:' + port;
+  const target = 'http://127.0.0.1:' + fixture.address().port;
+  const ws = new WebSocket('ws://127.0.0.1:' + port + '/session', { origin });
+  t.after(() => ws.terminate());
+  const messages = [];
+  const frames = [];
+  ws.on('message', (data, binary) => {
+    if (binary) frames.push(data);
+    else messages.push(JSON.parse(data));
+  });
+  const send = (type, fields) => ws.send(JSON.stringify({ type, ...fields }));
+  const ready = await until(() => messages.find((m) => m.type === 'ready' || m.type === 'error'), 'Chromium');
+  assert.equal(ready.type, 'ready', ready.message);
+  assert.equal(ready.dpr, 2);
+  send('resize', { width: 500, height: 400 });
+  await until(() => frames.length, 'initial JPEG');
+  assert.deepEqual(jpegSize(frames[0]), [1000, 800]);
+  send('navigate', { value: target });
+  await until(() => messages.some((m) => m.url === target + '/'), 'navigation');
+  await until(() => frames.length > 1, 'updated JPEG');
+  send('tap', { x: 60, y: 50 });
+  await until(() => events.includes('clicked'), 'remote field click');
+  await until(() => messages.some((m) => m.editable), 'editable focus');
+  send('text', { value: '日本語' });
+  await until(() => events.includes('日本語'), 'remote DOM text');
+  send('key', { value: 'Backspace' });
+  await until(() => events.includes('日本'), 'remote Backspace');
+  send('longpress', { x: 240, y: 200 });
+  await until(() => events.includes('long press'), 'remote contextmenu');
+  send('scroll', { x: 240, y: 200, dx: 0, dy: 200 });
+  await until(() => events.includes('scrolled'), 'remote scroll');
+  send('navigate', { value: target + '/next' });
+  await until(() => messages.some((m) => m.url === target + '/next'), 'second navigation');
+  messages.length = 0;
+  send('back');
+  await until(() => messages.some((m) => m.url === target + '/'), 'back');
+  messages.length = 0;
+  send('forward');
+  await until(() => messages.some((m) => m.url === target + '/next'), 'forward');
+  send('resize', { width: 400, height: 500 });
+  await until(() => frames.some((f) => jpegSize(f).join() === '800,1000'), 'rotated JPEG');
+});
+
+test('iPad-sized client logs in, draws the frame and sends canvas and keyboard input', async (t) => {
+  const fixture = http.createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end(`<!doctype html><style>body { background: #008000; }
+      input { position: absolute; top: 50px; left: 50px; }</style>
+      <input oninput="document.body.style.background = this.value === 'テスト' ? '#0000ff' : '#ff0000'">`);
+  });
+  await new Promise((resolve) => fixture.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => fixture.close(resolve)));
+  const app = await startServer({ port: 0, password: 'fixture-password', executablePath });
+  t.after(app.close);
+  const viewer = await chromium.launch({ executablePath, chromiumSandbox: true });
+  t.after(() => viewer.close());
+  const page = await viewer.newPage({ viewport: { width: 1024, height: 768 }, userAgent: ios12, hasTouch: true });
+  await page.goto('http://127.0.0.1:' + app.server.address().port);
+  await page.getByLabel('サーバーのパスワード').fill('fixture-password');
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await page.getByText('接続済み', { exact: true }).waitFor();
+  await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port);
+  await page.locator('#address').press('Enter');
+  await page.waitForFunction(() => document.querySelector('canvas').getContext('2d').getImageData(10, 10, 1, 1).data[1] > 100 &&
+    document.querySelector('canvas').getContext('2d').getImageData(10, 10, 1, 1).data[2] < 30);
+  await page.locator('canvas').tap({ position: { x: 80, y: 60 } });
+  await page.getByText('入力欄を選択中', { exact: false }).waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'typing');
+  await page.evaluate(() => {
+    document.getElementById('typing').addEventListener('focus', () => {
+      document.body.setAttribute('data-keyboard-refocused', 'true');
+    });
+  });
+  await page.locator('#keyboard').dispatchEvent('click');
+  assert.equal(await page.locator('body').getAttribute('data-keyboard-refocused'), 'true');
+  await page.keyboard.insertText('テスト');
+  await page.waitForFunction(() => {
+    const pixel = document.querySelector('canvas').getContext('2d').getImageData(10, 10, 1, 1).data;
+    return pixel[2] > 200 && pixel[0] < 30 && pixel[1] < 30;
+  });
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector('canvas');
+    return canvas.width === 768 && canvas.height === document.getElementById('screen').clientHeight;
+  });
+});

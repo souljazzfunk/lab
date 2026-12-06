@@ -1,0 +1,247 @@
+(function () {
+  'use strict';
+
+  var address = document.getElementById('address');
+  var screen = document.getElementById('screen');
+  var canvas = document.getElementById('frame');
+  var context = canvas.getContext('2d');
+  var typing = document.getElementById('typing');
+  var keyboard = document.getElementById('keyboard');
+  var reconnect = document.getElementById('reconnect');
+  var welcome = document.getElementById('welcome');
+  var status = document.getElementById('status');
+  var socket, ready, dpr, frameWidth, frameHeight, pendingFrame, decoding, generation = 0;
+  var resizeTimer, gesture, pressTimer, composing = false, editable = false, lastTouch = 0;
+  var caretMarker = '\u200b';
+  var keys = [
+    'Enter', 'Backspace', 'Delete', 'Tab', 'Escape', 'ArrowLeft', 'ArrowRight',
+    'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'
+  ];
+  var legacyKeys = {
+    8: 'Backspace', 9: 'Tab', 13: 'Enter', 27: 'Escape', 33: 'PageUp', 34: 'PageDown',
+    35: 'End', 36: 'Home', 37: 'ArrowLeft', 38: 'ArrowUp', 39: 'ArrowRight', 40: 'ArrowDown',
+    46: 'Delete'
+  };
+
+  function send(type, data) {
+    if (!ready || socket.readyState !== 1) return;
+    data = data || {};
+    data.type = type;
+    socket.send(JSON.stringify(data));
+  }
+
+  function resize() {
+    document.body.style.height = window.innerHeight + 'px';
+    send('resize', { width: screen.clientWidth, height: screen.clientHeight });
+  }
+
+  function scheduleResize() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(resize, 120);
+  }
+
+  function resetTyping() {
+    typing.value = caretMarker;
+    typing.setSelectionRange(1, 1);
+  }
+
+  function openKeyboard() {
+    if (document.activeElement === typing) return;
+    resetTyping();
+    typing.focus();
+  }
+
+  function applyState(state) {
+    if (document.activeElement !== address) {
+      address.value = state.url === 'about:blank' ? '' : state.url;
+    }
+    if (editable !== state.editable) {
+      editable = state.editable;
+      keyboard.setAttribute('aria-pressed', String(editable));
+      if (editable && document.activeElement !== address) openKeyboard();
+      if (!editable && document.activeElement === typing) typing.blur();
+      status.textContent = editable ? '入力欄を選択中 — キーボードが出ない場合は「入力」をタップ' : '接続済み';
+    }
+  }
+
+  function draw() {
+    if (!pendingFrame || decoding) return;
+    decoding = true;
+    var current = generation;
+    var image = new Image();
+    var url = URL.createObjectURL(pendingFrame);
+    pendingFrame = null;
+    function done() {
+      URL.revokeObjectURL(url);
+      decoding = false;
+      draw();
+    }
+    image.onload = function () {
+      if (current === generation) {
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        frameWidth = image.naturalWidth / dpr;
+        frameHeight = image.naturalHeight / dpr;
+        context.drawImage(image, 0, 0);
+      }
+      done();
+    };
+    image.onerror = done;
+    image.src = url;
+  }
+
+  function connect() {
+    generation++;
+    ready = false;
+    editable = false;
+    pendingFrame = null;
+    frameWidth = 0;
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    welcome.hidden = false;
+    keyboard.setAttribute('aria-pressed', 'false');
+    reconnect.hidden = true;
+    status.textContent = '接続中…';
+    var channel = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/session');
+    var lastError = '';
+    socket = channel;
+    channel.binaryType = 'blob';
+    channel.onmessage = function (event) {
+      if (channel !== socket) return;
+      if (typeof event.data !== 'string') {
+        pendingFrame = event.data;
+        draw();
+        return;
+      }
+      var msg = JSON.parse(event.data);
+      if (msg.type === 'ready') {
+        dpr = msg.dpr || 1;
+        ready = true;
+        resize();
+        status.textContent = '接続済み';
+      } else if (msg.type === 'state') {
+        if (msg.url !== 'about:blank') welcome.hidden = true;
+        applyState(msg);
+      } else if (msg.type === 'error') {
+        lastError = msg.message;
+        status.textContent = lastError;
+      }
+    };
+    channel.onclose = function () {
+      if (channel !== socket) return;
+      ready = false;
+      status.textContent = lastError || '接続が切れました。ログインが必要な場合はページを開き直してください。';
+      reconnect.hidden = false;
+    };
+  }
+
+  function point(event) {
+    var bounds = canvas.getBoundingClientRect();
+    return {
+      x: (event.clientX - bounds.left) * frameWidth / bounds.width,
+      y: (event.clientY - bounds.top) * frameHeight / bounds.height
+    };
+  }
+
+  function stopGesture() {
+    clearTimeout(pressTimer);
+    gesture = null;
+  }
+
+  canvas.addEventListener('touchstart', function (event) {
+    // iOS 12 does not support touch-action: none for drag gestures.
+    event.preventDefault();
+    lastTouch = Date.now();
+    if (event.touches.length !== 1 || !frameWidth) return stopGesture();
+    stopGesture();
+    var pos = point(event.touches[0]);
+    gesture = { start: pos, last: pos, dragged: false };
+    pressTimer = setTimeout(function () {
+      send('longpress', pos);
+      gesture.pressed = true;
+    }, 550);
+  }, { passive: false });
+
+  canvas.addEventListener('touchmove', function (event) {
+    event.preventDefault();
+    lastTouch = Date.now();
+    if (!gesture || gesture.pressed || event.touches.length !== 1) return;
+    var next = point(event.touches[0]);
+    if (!gesture.dragged && Math.abs(gesture.start.x - next.x) + Math.abs(gesture.start.y - next.y) < 8) return;
+    clearTimeout(pressTimer);
+    gesture.dragged = true;
+    send('scroll', { x: next.x, y: next.y, dx: gesture.last.x - next.x, dy: gesture.last.y - next.y });
+    gesture.last = next;
+  }, { passive: false });
+
+  canvas.addEventListener('touchend', function (event) {
+    event.preventDefault();
+    lastTouch = Date.now();
+    if (gesture && !gesture.dragged && !gesture.pressed) send('tap', gesture.start);
+    stopGesture();
+  }, { passive: false });
+  canvas.addEventListener('touchcancel', stopGesture);
+  canvas.addEventListener('mousedown', function (event) { event.preventDefault(); });
+  canvas.addEventListener('click', function (event) {
+    if (frameWidth && Date.now() - lastTouch > 500) send('tap', point(event));
+  });
+  canvas.addEventListener('contextmenu', function (event) {
+    event.preventDefault();
+    if (frameWidth && Date.now() - lastTouch > 500) send('longpress', point(event));
+  });
+  canvas.addEventListener('wheel', function (event) {
+    event.preventDefault();
+    if (!frameWidth) return;
+    var pos = point(event);
+    var unit = event.deltaMode === 1 ? 16 : (event.deltaMode === 2 ? frameHeight : 1);
+    pos.dx = event.deltaX * unit;
+    pos.dy = event.deltaY * unit;
+    send('scroll', pos);
+  }, { passive: false });
+
+  function forwardText() {
+    // An empty field no longer contains the marker: the soft keyboard deleted it.
+    if (typing.value === '') send('key', { value: 'Backspace' });
+    else {
+      var value = typing.value.replace(caretMarker, '');
+      if (value) send('text', { value: value });
+    }
+    resetTyping();
+  }
+
+  typing.addEventListener('compositionstart', function () { composing = true; });
+  typing.addEventListener('compositionend', function () {
+    composing = false;
+    forwardText();
+  });
+  typing.addEventListener('input', function (event) {
+    if (!composing && !event.isComposing) forwardText();
+  });
+  function forwardKey(event) {
+    if (composing || event.isComposing || event.keyCode === 229) return;
+    var key = event.key || legacyKeys[event.keyCode];
+    if (keys.indexOf(key) < 0) return;
+    event.preventDefault();
+    send('key', { value: key });
+  }
+  typing.addEventListener('keydown', forwardKey);
+  document.addEventListener('keydown', function (event) {
+    if (event.target === document.body) forwardKey(event);
+  });
+  keyboard.addEventListener('click', function () {
+    if (!ready) return;
+    if (document.activeElement === typing) typing.blur();
+    openKeyboard();
+  });
+  document.getElementById('navigation').addEventListener('submit', function (event) {
+    event.preventDefault();
+    send('navigate', { value: address.value });
+    address.blur();
+  });
+  ['back', 'forward', 'reload'].forEach(function (action) {
+    document.getElementById(action).addEventListener('click', function () { send(action); });
+  });
+  reconnect.addEventListener('click', connect);
+  window.addEventListener('resize', scheduleResize);
+  window.addEventListener('orientationchange', scheduleResize);
+  connect();
+}());
