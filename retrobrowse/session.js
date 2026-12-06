@@ -303,8 +303,10 @@ async function runSession(ws, dpr, launch, bookmarks) {
         if (panel === root || panel.scrollHeight <= panel.clientHeight) continue;
         const owner = panel.ownerDocument;
         if (panel === owner.scrollingElement) {
-          if ([owner.documentElement, owner.body].some((node) =>
-            node && /^(hidden|clip)$/.test(getComputedStyle(node).overflowY))) continue;
+          const html = getComputedStyle(owner.documentElement);
+          const overflow = owner.body && html.overflowX === 'visible' && html.overflowY === 'visible'
+            ? getComputedStyle(owner.body).overflowY : html.overflowY;
+          if (/^(hidden|clip)$/.test(overflow)) continue;
         } else if (!/^(auto|scroll|overlay)$/.test(getComputedStyle(panel).overflowY)) continue;
         const before = panel.scrollTop;
         panel.scrollBy({ top: step ?? panel.scrollHeight * direction, behavior: 'instant' });
@@ -467,14 +469,18 @@ async function runSession(ws, dpr, launch, bookmarks) {
       case 'page-scroll': {
         if (msg.direction !== -1 && msg.direction !== 1) return;
         const jump = msg.edge === true;
-        const visible = await page.evaluate(() => ({
-          width: window.visualViewport?.width || innerWidth,
-          height: window.visualViewport?.height || innerHeight,
-          scale: window.visualViewport?.scale || 1,
-          documentHeight: document.scrollingElement?.scrollHeight || 0,
-          locked: [document.documentElement, document.body].some((node) =>
-            node && /^(hidden|clip)$/.test(getComputedStyle(node).overflowY)),
-        }));
+        const visible = await page.evaluate(() => {
+          const html = getComputedStyle(document.documentElement);
+          const overflow = document.body && html.overflowX === 'visible' && html.overflowY === 'visible'
+            ? getComputedStyle(document.body).overflowY : html.overflowY;
+          return {
+            width: window.visualViewport?.width || innerWidth,
+            height: window.visualViewport?.height || innerHeight,
+            scale: window.visualViewport?.scale || 1,
+            documentHeight: document.scrollingElement?.scrollHeight || 0,
+            locked: /^(hidden|clip)$/.test(overflow),
+          };
+        });
         const dy = (jump ? visible.documentHeight : Math.round(visible.height * 0.85)) * msg.direction;
         const cdp = !visible.locked && (jump || visible.scale > 1) && await tab.cdp;
         const layout = cdp && (await cdp.send('Page.getLayoutMetrics')).cssLayoutViewport;

@@ -233,16 +233,18 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
       </script>`);
     }
     if (url.pathname === '/locked') {
-      const lock = url.searchParams.get('scope') === 'html' ? 'html' : 'body';
+      const scope = url.searchParams.get('scope');
+      const lock = scope === 'html' ? 'html' : 'body';
       res.setHeader('Content-Type', 'text/html');
       return res.end(`<!doctype html><style>
         ${lock} { overflow: hidden; } body { height: 6000px; }
+        ${scope === 'auto' ? 'html { overflow: auto; }' : ''}
         dialog { width: 65vw; height: 65vh; overflow: auto; }
       </style><dialog><div style="height:5000px"></div></dialog><script>
         const panel = document.querySelector('dialog');
         panel.showModal();
         const report = () => fetch('/motion?value=' + encodeURIComponent(JSON.stringify({
-          lock: ${JSON.stringify(lock)}, scale: visualViewport.scale, top: visualViewport.pageTop, scroll: scrollY,
+          lock: ${JSON.stringify(scope)}, scale: visualViewport.scale, top: visualViewport.pageTop, scroll: scrollY,
           panel: panel.scrollTop, panelBottom: panel.scrollHeight - panel.clientHeight
         })));
         for (const target of [window, visualViewport, panel]) target.addEventListener('scroll', report);
@@ -493,6 +495,12 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
       assert.equal(event.top, dialogStep.top);
     }
   }
+  await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port + '/locked?scope=auto');
+  await page.locator('#address').press('Enter');
+  await until(() => motion.find((event) => event.lock === 'auto' && event.scale === 1), 'auto viewport with a hidden body');
+  const autoViewport = await holdScroll(down, (event) => event.lock === 'auto' && event.scroll > 4000,
+    'held down scrolls the viewport when html, not body, controls overflow');
+  assert.equal(autoViewport.panel, 0);
 });
 
 test('automatically reconnects after server restart, restores both tabs, and redirects on authentication failure', async (t) => {
