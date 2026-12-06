@@ -55,6 +55,26 @@ test('requires a password on all interfaces and rejects unauthenticated or cross
   await assert.rejects(connect({ origin: 'https://example.org', headers: { cookie } }), /403/);
 });
 
+test('applies a login cooldown to the peer IP even if forwarded addresses change', async (t) => {
+  const { server, close } = await startServer({ port: 0, password: 'test password' });
+  t.after(close);
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const login = (password, i) => fetch(origin + '/login', {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { origin, 'x-forwarded-for': '192.0.2.' + i },
+    body: new URLSearchParams({ password }),
+  });
+  for (let i = 1; i <= 5; i++) {
+    const res = await login('wrong password', i);
+    assert.equal(res.headers.get('location'), '/login?error=1');
+  }
+  const res = await login('test password', 6);
+  assert.equal(res.status, 429);
+  assert.ok(Number(res.headers.get('retry-after')) > 0);
+  assert.equal(res.headers.get('set-cookie'), null);
+});
+
 test('resizes JPEGs and forwards navigation, taps, long press, scrolling and text over WebSocket', async (t) => {
   const events = [];
   const fixture = http.createServer((req, res) => {

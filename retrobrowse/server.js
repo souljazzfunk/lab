@@ -50,6 +50,7 @@ function startServer({
   if (![1, 2].includes(dpr)) throw new Error('RETROBROWSE_DPR must be 1 or 2');
   const token = randomBytes(32).toString('hex');
   const passwordHash = digest(password);
+  const loginFailures = new Map();
   const authorized = (req) => !password || (req.headers.cookie || '').split(';').some(
     (part) => part.trim() === authCookie + '=' + token,
   );
@@ -77,11 +78,26 @@ function startServer({
       } catch {
         return;
       }
+      const ip = req.socket.remoteAddress;
+      const now = Date.now();
+      const previous = loginFailures.get(ip);
+      const failures = previous && now - previous.lastFailure < 15 * 60 * 1000 ? previous.count : 0;
+      if (failures && previous.retryAt > now) {
+        res.setHeader('Retry-After', Math.ceil((previous.retryAt - now) / 1000));
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        return finish(429, 'ログインの試行回数が多すぎます。時間をおいて再試行してください。');
+      }
       const submitted = new URLSearchParams(Buffer.concat(chunks).toString()).get('password') || '';
       if (!timingSafeEqual(digest(submitted), passwordHash)) {
+        const count = failures + 1;
+        const cooldown = count < 5 ? 0 : Math.min(300, 10 * 2 ** Math.min(count - 5, 5));
+        loginFailures.delete(ip);
+        loginFailures.set(ip, { count, lastFailure: now, retryAt: now + cooldown * 1000 });
+        if (loginFailures.size > 2048) loginFailures.delete(loginFailures.keys().next().value);
         res.setHeader('Location', '/login?error=1');
         return finish(303);
       }
+      loginFailures.delete(ip);
       res.setHeader('Set-Cookie', authCookie + '=' + token + '; Path=/; HttpOnly; SameSite=Strict' +
         (secureCookie ? '; Secure' : ''));
       res.setHeader('Location', '/');
