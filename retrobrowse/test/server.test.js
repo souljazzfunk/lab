@@ -334,10 +334,6 @@ test('automatically reconnects after server restart, restores both tabs, and red
   await threeTabs.click();
   await page.getByRole('button', { name: 'Second tab', exact: true }).click();
   await page.waitForFunction((url) => document.querySelector('#address').value === url, target + '/second');
-  const otherViewer = await context.newPage();
-  await otherViewer.goto('http://127.0.0.1:' + port);
-  await otherViewer.locator('#welcome').waitFor();
-  await otherViewer.close();
   await page.evaluate(() => { window.restartMarker = true; });
 
   assert.deepEqual(firstTabWidths, [768]);
@@ -354,6 +350,17 @@ test('automatically reconnects after server restart, restores both tabs, and red
   });
   await until(() => firstTabWidths.length === 2, 'restored background tab initial viewport');
   assert.deepEqual(firstTabWidths, [768, 768]);
+
+  const otherViewer = await context.newPage();
+  await otherViewer.goto('http://127.0.0.1:' + port);
+  await otherViewer.waitForFunction((url) => document.querySelector('#address').value === url, target + '/second');
+  await otherViewer.getByRole('button', { name: 'タブ 2', exact: true }).click();
+  await otherViewer.getByRole('button', { name: target + '/', exact: true }).click();
+  await otherViewer.waitForFunction((url) => document.querySelector('#address').value === url, target + '/');
+  await otherViewer.close();
+
+  await page.reload();
+  await page.waitForFunction((url) => document.querySelector('#address').value === url, target + '/second');
   await tabs.click();
   await page.getByRole('button', { name: target + '/', exact: true }).click();
   await page.waitForFunction((url) => document.querySelector('#address').value === url, target + '/');

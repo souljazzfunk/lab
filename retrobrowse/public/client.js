@@ -30,13 +30,17 @@
     46: 'Delete'
   };
 
-  try {
-    var saved = JSON.parse(window.sessionStorage.getItem(storageKey));
-    if (saved && Array.isArray(saved.urls) && saved.urls.length && saved.urls.length <= 8 &&
-        saved.urls.every(function (url) { return typeof url === 'string' && url.length <= 4096; })) {
-      savedTabs = saved;
-    }
-  } catch (error) {}
+  function readTabs(storage) {
+    try {
+      var saved = JSON.parse(window[storage].getItem(storageKey));
+      if (saved && Array.isArray(saved.urls) && saved.urls.length && saved.urls.length <= 8 &&
+          saved.urls.every(function (url) { return typeof url === 'string' && url.length <= 4096; })) {
+        return saved;
+      }
+    } catch (error) {}
+  }
+
+  savedTabs = readTabs('sessionStorage') || readTabs('localStorage');
 
   function send(type, data) {
     if (!ready || socket.readyState !== 1) return;
@@ -138,10 +142,13 @@
       urls.push(tab.url);
     });
     savedTabs = urls.length ? { urls: urls, active: selected } : null;
-    try {
-      if (savedTabs) window.sessionStorage.setItem(storageKey, JSON.stringify(savedTabs));
-      else window.sessionStorage.removeItem(storageKey);
-    } catch (error) {}
+    var snapshot = savedTabs && JSON.stringify(savedTabs);
+    ['sessionStorage', 'localStorage'].forEach(function (storage) {
+      try {
+        if (snapshot) window[storage].setItem(storageKey, snapshot);
+        else window[storage].removeItem(storageKey);
+      } catch (error) {}
+    });
   }
 
   function applyTabs(message) {
