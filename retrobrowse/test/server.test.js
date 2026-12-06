@@ -300,7 +300,9 @@ test('relays native dialogs to the viewer and returns accept, cancel and prompt 
 });
 
 test('opens target-blank, window.open, and modified links in tabs that can be switched and closed', async (t) => {
+  let modifiedLoads = 0;
   const fixture = http.createServer((req, res) => {
+    if (req.url === '/modified') modifiedLoads++;
     const routes = {
       '/': ['Opener', '#800000',
         '<a href="/blank" target="_blank">target blank</a>' +
@@ -372,6 +374,23 @@ test('opens target-blank, window.open, and modified links in tabs that can be sw
   await active('/');
   await color([128, 0, 0]);
   await remote.click({ position: { x: 80, y: 140 }, modifiers: ['Control'] });
+  await active('/modified');
+  await tabs(2).click();
+  await page.getByRole('button', { name: 'Opener', exact: true }).click();
+  await active('/');
+  await color([128, 0, 0]);
+  await remote.tap({ position: { x: 80, y: 58 } });
+  await active('/blank');
+  await tabs(3).click();
+  await page.getByRole('button', { name: 'Modified link', exact: true }).click();
+  await active('/modified');
+  await tabs(3).click();
+  await page.getByRole('button', { name: 'Opener を閉じる', exact: true }).click();
+  await tabs(2).waitFor();
+  const loadsBeforeBack = modifiedLoads;
+  await page.getByRole('button', { name: '戻る' }).click();
+  await page.getByRole('button', { name: '再読み込み' }).click();
+  await until(() => modifiedLoads > loadsBeforeBack, 'reload of the still-open popup');
   await active('/modified');
   await tabs(2).waitFor();
 });

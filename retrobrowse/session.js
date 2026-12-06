@@ -227,8 +227,10 @@ async function runSession(ws, dpr, launch) {
           tab.history ||= await context.newCDPSession(page);
           const { currentIndex } = await tab.history.send('Page.getNavigationHistory');
           if (currentIndex === 0) {
-            tab.returnTo = tab.opener;
-            await page.close();
+            if (tabs.has(tab.opener.id)) {
+              tab.returnTo = tab.opener;
+              await page.close();
+            }
             break;
           }
         }
