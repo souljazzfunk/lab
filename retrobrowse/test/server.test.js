@@ -232,6 +232,24 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
         report();
       </script>`);
     }
+    if (url.pathname === '/locked') {
+      const lock = url.searchParams.get('scope') === 'html' ? 'html' : 'body';
+      res.setHeader('Content-Type', 'text/html');
+      return res.end(`<!doctype html><style>
+        ${lock} { overflow: hidden; } body { height: 6000px; }
+        dialog { width: 65vw; height: 65vh; overflow: auto; }
+      </style><dialog><div style="height:5000px"></div></dialog><script>
+        const panel = document.querySelector('dialog');
+        panel.showModal();
+        const report = () => fetch('/motion?value=' + encodeURIComponent(JSON.stringify({
+          lock: ${JSON.stringify(lock)}, scale: visualViewport.scale, top: visualViewport.pageTop, scroll: scrollY,
+          panel: panel.scrollTop, panelBottom: panel.scrollHeight - panel.clientHeight
+        })));
+        for (const target of [window, visualViewport, panel]) target.addEventListener('scroll', report);
+        visualViewport.addEventListener('resize', report);
+        report();
+      </script>`);
+    }
     userAgent = req.headers['user-agent'];
     const rtl = url.pathname === '/rtl';
     const panelOnly = url.pathname === '/panel';
@@ -449,6 +467,31 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
     await until(() => motion.find((event) => event.embedded === mode && event.panel === 0), mode + '-origin frame load');
     await holdScroll(down, (event) => event.embedded === mode && event.panel > 0 && event.panel === event.panelBottom,
       'held down reaches the bottom of the ' + mode + '-origin frame panel');
+  }
+
+  for (const scope of ['html', 'body']) {
+    await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port + '/locked?scope=' + scope);
+    await page.locator('#address').press('Enter');
+    await until(() => motion.find((event) => event.lock === scope && event.scale === 1), scope + ' scroll lock and dialog');
+    const center = screen.height / 2;
+    await touch('touchStart', [[334, center], [434, center]]);
+    await touch('touchMove', [[284, center], [484, center]]);
+    await touch('touchEnd', []);
+    await until(() => motion.find((event) => event.lock === scope && event.scale > 1.9 &&
+      Math.abs(event.top - center / 2) <= 2), 'zoomed scroll-locked dialog');
+    await down.tap();
+    const dialogStep = await until(() => motion.find((event) => event.lock === scope && event.panel > 0),
+      'short down scrolls the dialog instead of the locked document');
+    assert.ok(Math.abs(dialogStep.panel - zoomedStep) <= 1);
+    assert.ok(Math.abs(dialogStep.top - center / 2) <= 2);
+    const dialogBottom = await holdScroll(down, (event) => event.lock === scope && event.panel === event.panelBottom,
+      'held down jumps to the dialog bottom instead of moving the locked document');
+    const dialogTop = await holdScroll(up, (event) => event.lock === scope && event.panel === 0,
+      'held up jumps to the dialog top instead of moving the locked document');
+    for (const event of [dialogStep, dialogBottom, dialogTop]) {
+      assert.equal(event.scroll, 0);
+      assert.equal(event.top, dialogStep.top);
+    }
   }
 });
 

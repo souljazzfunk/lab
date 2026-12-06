@@ -271,8 +271,8 @@ async function runSession(ws, dpr, launch, bookmarks) {
     }, { layout, dx, dy });
   }
 
-  async function jumpScrollPanel(page, direction, jumpDocument) {
-    return page.evaluate(({ direction, jumpDocument }) => {
+  async function scrollPanel(page, direction, step, jumpDocument) {
+    return page.evaluate(({ direction, step, jumpDocument }) => {
       const root = document.scrollingElement;
       if (jumpDocument && root) {
         const before = scrollY;
@@ -300,15 +300,18 @@ async function runSession(ws, dpr, launch, bookmarks) {
       if (hit === false) return true;
       for (let panel = hit; panel; panel = panel.assignedSlot || panel.parentElement ||
         panel.getRootNode().host || panel.ownerDocument.defaultView.frameElement) {
-        if (panel === root || panel.scrollHeight <= panel.clientHeight ||
-          (panel !== panel.ownerDocument.scrollingElement &&
-            !/^(auto|scroll|overlay)$/.test(getComputedStyle(panel).overflowY))) continue;
+        if (panel === root || panel.scrollHeight <= panel.clientHeight) continue;
+        const owner = panel.ownerDocument;
+        if (panel === owner.scrollingElement) {
+          if ([owner.documentElement, owner.body].some((node) =>
+            node && /^(hidden|clip)$/.test(getComputedStyle(node).overflowY))) continue;
+        } else if (!/^(auto|scroll|overlay)$/.test(getComputedStyle(panel).overflowY)) continue;
         const before = panel.scrollTop;
-        panel.scrollBy({ top: panel.scrollHeight * direction, behavior: 'instant' });
+        panel.scrollBy({ top: step ?? panel.scrollHeight * direction, behavior: 'instant' });
         if (panel.scrollTop !== before) break;
       }
       return false;
-    }, { direction, jumpDocument });
+    }, { direction, step, jumpDocument });
   }
 
   async function pinch(tab, msg) {
@@ -469,16 +472,18 @@ async function runSession(ws, dpr, launch, bookmarks) {
           height: window.visualViewport?.height || innerHeight,
           scale: window.visualViewport?.scale || 1,
           documentHeight: document.scrollingElement?.scrollHeight || 0,
+          locked: [document.documentElement, document.body].some((node) =>
+            node && /^(hidden|clip)$/.test(getComputedStyle(node).overflowY)),
         }));
         const dy = (jump ? visible.documentHeight : Math.round(visible.height * 0.85)) * msg.direction;
-        const cdp = (jump || visible.scale > 1) && await tab.cdp;
+        const cdp = !visible.locked && (jump || visible.scale > 1) && await tab.cdp;
         const layout = cdp && (await cdp.send('Page.getLayoutMetrics')).cssLayoutViewport;
         const remaining = layout ? await panViewport(page, layout, 0, dy) : dy;
-        if (jump) {
+        if (jump || visible.locked) {
           if (!layout || Math.abs(dy - remaining) < 1 || visible.documentHeight <= layout.clientHeight) {
-            if (await jumpScrollPanel(page, msg.direction, !layout)) {
+            if (await scrollPanel(page, msg.direction, jump ? null : dy, jump && !visible.locked && !layout)) {
               await page.mouse.move(visible.width / 2, visible.height / 2);
-              await page.mouse.wheel(0, 10_000_000 * msg.direction);
+              await page.mouse.wheel(0, jump ? 10_000_000 * msg.direction : dy);
             }
           }
         } else if (remaining) {
