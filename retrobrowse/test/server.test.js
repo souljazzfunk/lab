@@ -111,6 +111,11 @@ test('renews a signed login cookie after restart and rejects it after a password
   const rejected = await status(cookie);
   assert.equal(rejected.status, 401);
   assert.equal(rejected.headers.get('set-cookie'), null);
+  await app.close();
+  await start('test password', port);
+  const reverted = await status(cookie);
+  assert.equal(reverted.status, 401);
+  assert.equal(reverted.headers.get('set-cookie'), null);
 });
 
 test('resizes JPEGs and forwards navigation, taps, long press, scrolling and text over WebSocket', async (t) => {

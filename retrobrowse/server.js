@@ -1,6 +1,6 @@
 const http = require('node:http');
 const { randomBytes, createHash, createHmac, timingSafeEqual } = require('node:crypto');
-const { readFileSync, mkdirSync, writeFileSync, linkSync, unlinkSync } = require('node:fs');
+const { readFileSync, mkdirSync, writeFileSync, linkSync, renameSync, unlinkSync } = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const { WebSocket, WebSocketServer } = require('ws');
@@ -38,26 +38,43 @@ function sameOrigin(req, source = req.headers.origin) {
 }
 
 function signingKey(dataDir, password) {
-  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const filename = path.join(dataDir, 'login.key');
-  let secret;
+  const fingerprint = (secret) => createHmac('sha256', secret).update('password fingerprint\0').update(password).digest();
+  let record;
   try {
-    secret = readFileSync(filename);
+    record = readFileSync(filename);
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
-    const temporary = filename + '.' + randomBytes(8).toString('hex');
-    writeFileSync(temporary, randomBytes(32), { mode: 0o600, flag: 'wx' });
-    try {
-      linkSync(temporary, filename);
-    } catch (linkError) {
-      if (linkError.code !== 'EEXIST') throw linkError;
-    } finally {
-      unlinkSync(temporary);
-    }
-    secret = readFileSync(filename);
+    if (!password) return null;
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   }
-  if (secret.length !== 32) throw new Error('Invalid RetroBrowse login key in ' + dataDir);
-  return createHmac('sha256', secret).update(password).digest();
+  if (record && record.length !== 32 && record.length !== 64) {
+    throw new Error('Invalid RetroBrowse login key in ' + dataDir);
+  }
+  let secret = record?.subarray(0, 32);
+  if (record?.length !== 64 || !timingSafeEqual(record.subarray(32), fingerprint(secret))) {
+    secret = randomBytes(32);
+    const temporary = filename + '.' + randomBytes(8).toString('hex');
+    writeFileSync(temporary, Buffer.concat([secret, fingerprint(secret)]), { mode: 0o600, flag: 'wx' });
+    if (record) {
+      try {
+        renameSync(temporary, filename);
+      } catch (error) {
+        unlinkSync(temporary);
+        throw error;
+      }
+    } else {
+      try {
+        linkSync(temporary, filename);
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+        return signingKey(dataDir, password);
+      } finally {
+        unlinkSync(temporary);
+      }
+    }
+  }
+  return password ? createHmac('sha256', secret).update('cookie signing\0').update(password).digest() : null;
 }
 
 function startServer({
@@ -72,7 +89,7 @@ function startServer({
     throw new Error('RETROBROWSE_MAX_SESSIONS must be a positive integer');
   }
   if (![1, 2].includes(dpr)) throw new Error('RETROBROWSE_DPR must be 1 or 2');
-  const key = password ? signingKey(dataDir, password) : null;
+  const key = signingKey(dataDir, password);
   const signature = (expires) => createHmac('sha256', key).update(expires).digest();
   const nowSeconds = () => Math.floor(Date.now() / 1000);
   const passwordHash = digest(password);
