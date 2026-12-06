@@ -13,7 +13,7 @@ body {
   flex-direction: column;
 }
 
-header {
+footer {
   position: relative;
   z-index: 1;
   background: #172333;
@@ -52,10 +52,11 @@ input::placeholder { color: #afbed1; }
 }
 
 #reconnect { min-height: 28px; margin-left: 8px; }
+.page-scroll { min-width: 44px; }
 
 #tab-list, #bookmarks-panel {
   position: absolute;
-  top: 100%;
+  bottom: 100%;
   right: 8px;
   left: 8px;
   max-width: 360px;

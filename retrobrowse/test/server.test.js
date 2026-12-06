@@ -198,6 +198,7 @@ test('resizes JPEGs and forwards navigation, taps, long press, scrolling and tex
 test('iPad-sized client logs in, draws the frame and sends canvas and keyboard input', async (t) => {
   const pasteBlock = '"'.repeat(4095) + '😀' + 'x';
   const layouts = [];
+  const motion = [];
   let userAgent;
   const fixture = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -205,9 +206,13 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
       layouts.push(JSON.parse(url.searchParams.get('value')));
       return res.writeHead(204).end();
     }
+    if (url.pathname === '/motion') {
+      motion.push(JSON.parse(url.searchParams.get('value')));
+      return res.writeHead(204).end();
+    }
     userAgent = req.headers['user-agent'];
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.end(`<!doctype html><style>body { background: #008000; }
+    res.end(`<!doctype html><style>body { background: #008000; height: 6000px; }
       input { position: absolute; top: 50px; left: 50px; }</style>
       <input><script>
         const reportLayout = () => fetch('/layout?value=' + encodeURIComponent(JSON.stringify({
@@ -216,6 +221,12 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
         })));
         reportLayout();
         window.addEventListener('resize', reportLayout);
+        const reportMotion = () => fetch('/motion?value=' + encodeURIComponent(JSON.stringify({
+          scale: visualViewport.scale, top: visualViewport.pageTop, scroll: scrollY
+        })));
+        window.addEventListener('scroll', reportMotion);
+        visualViewport.addEventListener('resize', reportMotion);
+        visualViewport.addEventListener('scroll', reportMotion);
         const expected = 'テスト' + ${JSON.stringify(pasteBlock)}.repeat(50).slice(0, -1);
         const field = document.querySelector('input');
         field.addEventListener('input', () => {
@@ -225,11 +236,14 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
       </script>`);
   });
   await new Promise((resolve) => fixture.listen(0, '127.0.0.1', resolve));
-  t.after(() => new Promise((resolve) => fixture.close(resolve)));
-  const app = await startServer({ port: 0, password: 'fixture-password', executablePath });
-  t.after(app.close);
-  const viewer = await chromium.launch({ executablePath, chromiumSandbox: true });
-  t.after(() => viewer.close());
+  let app, viewer;
+  t.after(async () => {
+    await viewer?.close();
+    await app?.close();
+    await new Promise((resolve) => fixture.close(resolve));
+  });
+  app = await startServer({ port: 0, password: 'fixture-password', executablePath });
+  viewer = await chromium.launch({ executablePath, chromiumSandbox: true });
   const page = await viewer.newPage({ viewport: { width: 1024, height: 768 }, userAgent: ios12, hasTouch: true });
   await page.goto('http://127.0.0.1:' + app.server.address().port);
   await page.getByLabel('サーバーのパスワード').fill('wrong-fixture-password');
@@ -277,6 +291,44 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
     const canvas = document.querySelector('canvas');
     return canvas.width === 768 && canvas.height === document.getElementById('screen').clientHeight;
   });
+  const screen = await page.locator('#screen').boundingBox();
+  const toolbar = await page.locator('footer').boundingBox();
+  assert.equal(screen.y + screen.height, toolbar.y);
+  assert.equal(toolbar.y + toolbar.height, 1024);
+  await page.locator('#tabs-button').click();
+  const tabList = await page.locator('#tab-list').boundingBox();
+  assert.ok(tabList.y + tabList.height <= toolbar.y);
+  await page.locator('#tabs-button').click();
+
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', {
+    type, touchPoints: points.map(([x, y], id) => ({ x, y, id })),
+  });
+  await touch('touchStart', [[280, 320], [380, 320]]);
+  await touch('touchMove', [[230, 320], [430, 320]]);
+  await page.waitForFunction(() => document.querySelector('canvas').style.transform.includes('scale(2)'));
+  await touch('touchEnd', []);
+  const zoomed = await until(() => motion.find((event) => event.scale > 1.9 && event.top > 100), 'remote centered zoom');
+
+  await touch('touchStart', [[280, 320], [380, 320]]);
+  await touch('touchMove', [[280, 220], [380, 220]]);
+  await touch('touchEnd', []);
+  await until(() => motion.find((event) => event.scale > 1.9 && event.top >= zoomed.top + 45), 'remote two-finger pan');
+  await touch('touchStart', [[230, 320], [430, 320]]);
+  await touch('touchMove', [[290, 320], [370, 320]]);
+  await touch('touchEnd', []);
+  const unzoomed = await until(() => motion.find((event) => event.scale === 1), 'remote return to normal scale');
+
+  const step = Math.round(screen.height * 0.85);
+  const down = page.getByRole('button', { name: 'ページを下にスクロール' });
+  await down.tap();
+  const scrolled = await until(() => motion.find((event) => event.scroll >= unzoomed.scroll + step), 'one page down');
+  const box = await down.boundingBox();
+  await touch('touchStart', [[box.x + box.width / 2, box.y + box.height / 2]]);
+  const repeated = await until(() => motion.find((event) => event.scroll >= scrolled.scroll + step * 2), 'held page down repeats');
+  await touch('touchEnd', []);
+  await page.getByRole('button', { name: 'ページを上にスクロール' }).tap();
+  await until(() => motion.slice(motion.indexOf(repeated) + 1).find((event) => event.scroll <= repeated.scroll - step), 'one page up');
 });
 
 test('automatically reconnects after server restart, restores both tabs, and redirects on authentication failure', async (t) => {

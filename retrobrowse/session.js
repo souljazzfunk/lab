@@ -95,12 +95,15 @@ async function runSession(ws, dpr, launch, bookmarks) {
       if (!closed) send({ type: 'error', message: '開けるタブは 8 個までです。' });
       return;
     }
-    const tab = { id: ++nextTabId, page, title: '', opener: restoring ? undefined : active, fresh: !active };
+    const tab = {
+      id: ++nextTabId, page, title: '', opener: restoring ? undefined : active, fresh: !active, scale: 1, zoomChange: 0,
+    };
     tabs.set(tab.id, tab);
-    tab.prepared = context.newCDPSession(page).then(async (session) => {
+    tab.cdp = context.newCDPSession(page).then(async (session) => {
       await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
       return session;
     }).catch(() => null);
+    tab.prepared = tab.cdp;
     page.opener().then((opener) => {
       if (opener) tab.opener = [...tabs.values()].find((item) => item.page === opener) || tab.opener;
     }).catch(() => {});
@@ -200,9 +203,10 @@ async function runSession(ws, dpr, launch, bookmarks) {
   async function reportState(tab) {
     if (tab !== active || closed || restoring) return;
     const selected = activation;
+    const zoomChange = tab.zoomChange;
     const { page } = tab;
     const url = page.url();
-    const [title, focused] = await Promise.all([
+    const [title, focused, scale] = await Promise.all([
       page.title().catch(() => ''),
       Promise.all(page.frames().map((frame) => frame.evaluate(() => {
         const editableInputs = ['text', 'search', 'url', 'tel', 'email', 'password', 'number'];
@@ -214,17 +218,43 @@ async function runSession(ws, dpr, launch, bookmarks) {
           el.isContentEditable
         ));
       }).catch(() => false))),
+      page.evaluate(() => window.visualViewport?.scale || 1).catch(() => tab.scale),
     ]);
-    if (activation !== selected || page.url() !== url || closed || restoring) return;
+    if (activation !== selected || page.url() !== url || closed || restoring || tab.zoomChange !== zoomChange) return;
     tab.title = title.slice(0, 200);
+    tab.scale = scale;
     updateTabs();
     const next = JSON.stringify({
-      type: 'state', tab: tab.id, url, editable: focused.some(Boolean),
+      type: 'state', tab: tab.id, url, scale, editable: focused.some(Boolean),
       welcome: tab.fresh && url === 'about:blank',
     });
     if (next !== state && ws.readyState === WebSocket.OPEN) {
       ws.send(next);
       state = next;
+    }
+  }
+
+  async function pinch(tab, msg) {
+    if (!Number.isFinite(msg.factor) || msg.factor <= 0) return;
+    const cdp = await tab.cdp;
+    if (!cdp || tab !== active || closed) return;
+    const before = (await cdp.send('Page.getLayoutMetrics')).cssVisualViewport;
+    const scale = clamp(before.scale * msg.factor, before.scale, 1, 4);
+    const x = clamp(msg.x, viewport.width / 2, 0, viewport.width - 1);
+    const y = clamp(msg.y, viewport.height / 2, 0, viewport.height - 1);
+    const originX = clamp(msg.originX, x, 0, viewport.width - 1);
+    const originY = clamp(msg.originY, y, 0, viewport.height - 1);
+    tab.zoomChange++;
+    if (scale !== before.scale) await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: scale });
+    const after = (await cdp.send('Page.getLayoutMetrics')).cssVisualViewport;
+    tab.zoomChange++;
+    tab.scale = after.scale;
+    if (tab !== active || closed) return;
+    const dx = before.pageX + originX / before.scale - (after.pageX + x / after.scale);
+    const dy = before.pageY + originY / before.scale - (after.pageY + y / after.scale);
+    if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) {
+      await tab.page.mouse.move(x / after.scale, y / after.scale);
+      await tab.page.mouse.wheel(dx, dy);
     }
   }
 
@@ -263,8 +293,8 @@ async function runSession(ws, dpr, launch, bookmarks) {
     if (tab !== active && msg.type !== 'resize') return;
     const { page } = msg.type === 'resize' ? active : tab;
     const point = () => ({
-      x: clamp(msg.x, 0, 0, viewport.width - 1),
-      y: clamp(msg.y, 0, 0, viewport.height - 1),
+      x: clamp(msg.x, 0, 0, viewport.width - 1) / tab.scale,
+      y: clamp(msg.y, 0, 0, viewport.height - 1) / tab.scale,
     });
     switch (msg.type) {
       case 'resize': {
@@ -352,7 +382,18 @@ async function runSession(ws, dpr, launch, bookmarks) {
       case 'scroll': {
         const { x, y } = point();
         await page.mouse.move(x, y);
-        await page.mouse.wheel(clamp(msg.dx, 0, -1600, 1600), clamp(msg.dy, 0, -1600, 1600));
+        await page.mouse.wheel(clamp(msg.dx, 0, -1600, 1600) / tab.scale, clamp(msg.dy, 0, -1600, 1600) / tab.scale);
+        break;
+      }
+      case 'pinch': await pinch(tab, msg); break;
+      case 'page-scroll': {
+        if (msg.direction !== -1 && msg.direction !== 1) return;
+        const visible = await page.evaluate(() => ({
+          width: window.visualViewport?.width || innerWidth,
+          height: window.visualViewport?.height || innerHeight,
+        }));
+        await page.mouse.move(visible.width / 2, visible.height / 2);
+        await page.mouse.wheel(0, Math.round(visible.height * 0.85) * msg.direction);
         break;
       }
       case 'text':

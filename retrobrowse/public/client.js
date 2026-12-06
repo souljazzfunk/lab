@@ -24,6 +24,8 @@
   var restoring, latestTabs, latestState, savedTabs;
   var storageKey = 'retrobrowse.tabs';
   var resizeTimer, gesture, pressTimer, composing = false, editable = false, lastTouch = 0;
+  var scrollTimer;
+  var pageScale = 1;
   var inputQueue = [], inputInFlight = false;
   var caretMarker = '\u200b';
   var keys = [
@@ -124,6 +126,7 @@
     var showWelcome = state.welcome && welcome.hidden;
     welcome.hidden = !state.welcome;
     currentUrl = state.url;
+    pageScale = state.scale || 1;
     updateBookmarkToggle();
     if (showWelcome && bookmarks.length && latestTabs && latestTabs.tabs.some(function (tab) {
       return tab.id === activeTab && tab.url === 'about:blank';
@@ -224,6 +227,7 @@
   function applyTabs(message) {
     if (activeTab !== message.active) {
       activeTab = message.active;
+      pageScale = 1;
       currentUrl = '';
       updateBookmarkToggle();
       generation++;
@@ -313,6 +317,7 @@
     clearTimeout(pingTimer);
     pingTimer = null;
     stopGesture();
+    stopPageScroll();
     if (channel.readyState < 2) channel.close();
     retry(message);
   }
@@ -339,6 +344,7 @@
     inputQueue = [];
     inputInFlight = false;
     activeTab = undefined;
+    pageScale = 1;
     currentUrl = '';
     updateBookmarkToggle();
     tabsButton.disabled = true;
@@ -429,7 +435,7 @@
   }
 
   function point(event) {
-    var bounds = canvas.getBoundingClientRect();
+    var bounds = screen.getBoundingClientRect();
     return {
       x: (event.clientX - bounds.left) * frameWidth / bounds.width,
       y: (event.clientY - bounds.top) * frameHeight / bounds.height
@@ -438,15 +444,55 @@
 
   function stopGesture() {
     clearTimeout(pressTimer);
+    if (gesture && gesture.pinch) canvas.style.transform = '';
     gesture = null;
+  }
+
+  function pinchCenter(touches) {
+    return {
+      clientX: (touches[0].clientX + touches[1].clientX) / 2,
+      clientY: (touches[0].clientY + touches[1].clientY) / 2
+    };
+  }
+
+  function pinchDistance(touches) {
+    var x = touches[0].clientX - touches[1].clientX;
+    var y = touches[0].clientY - touches[1].clientY;
+    return Math.max(1, Math.sqrt(x * x + y * y));
+  }
+
+  function movePinch(touches) {
+    var middle = pinchCenter(touches);
+    var factor = pinchDistance(touches) / gesture.distance;
+    factor = Math.abs(factor - 1) < 0.025 ? 1 : factor;
+    factor = Math.max(1 / gesture.scale, Math.min(4 / gesture.scale, factor));
+    if (factor === 1 && gesture.scale === 1) middle = gesture.start;
+    var dx = middle.clientX - gesture.start.clientX;
+    var dy = middle.clientY - gesture.start.clientY;
+    gesture.factor = factor;
+    gesture.end = middle;
+    canvas.style.transform = 'translate(' + dx + 'px, ' + dy + 'px) scale(' + factor + ')';
+  }
+
+  function stopPageScroll() {
+    clearTimeout(scrollTimer);
+    scrollTimer = null;
   }
 
   canvas.addEventListener('touchstart', function (event) {
     // iOS 12 does not support touch-action: none for drag gestures.
     event.preventDefault();
     lastTouch = Date.now();
-    if (event.touches.length !== 1 || !frameWidth) return stopGesture();
     stopGesture();
+    if (!frameWidth || !ready || restoring) return;
+    if (event.touches.length === 2) {
+      var center = pinchCenter(event.touches);
+      var bounds = screen.getBoundingClientRect();
+      canvas.style.transformOrigin = (center.clientX - bounds.left) + 'px ' + (center.clientY - bounds.top) + 'px';
+      gesture = { pinch: true, start: center, end: center, factor: 1, scale: pageScale, distance: pinchDistance(event.touches) };
+      return;
+    }
+    if (event.touches.length !== 1) return;
     var pos = point(event.touches[0]);
     gesture = { start: pos, last: pos, dragged: false };
     pressTimer = setTimeout(function () {
@@ -458,7 +504,12 @@
   canvas.addEventListener('touchmove', function (event) {
     event.preventDefault();
     lastTouch = Date.now();
-    if (!gesture || gesture.pressed || event.touches.length !== 1) return;
+    if (!gesture) return;
+    if (gesture.pinch) {
+      if (event.touches.length === 2) movePinch(event.touches);
+      return;
+    }
+    if (gesture.pressed || event.touches.length !== 1) return;
     var next = point(event.touches[0]);
     if (!gesture.dragged && Math.abs(gesture.start.x - next.x) + Math.abs(gesture.start.y - next.y) < 8) return;
     clearTimeout(pressTimer);
@@ -470,10 +521,19 @@
   canvas.addEventListener('touchend', function (event) {
     event.preventDefault();
     lastTouch = Date.now();
-    if (gesture && !gesture.dragged && !gesture.pressed) queueInput('tap', gesture.start);
+    if (gesture && gesture.pinch) {
+      var origin = point(gesture.start);
+      var dest = point(gesture.end);
+      if (gesture.factor !== 1 || origin.x !== dest.x || origin.y !== dest.y) {
+        queueInput('pinch', { originX: origin.x, originY: origin.y, x: dest.x, y: dest.y, factor: gesture.factor });
+      }
+    } else if (gesture && !gesture.dragged && !gesture.pressed) queueInput('tap', gesture.start);
     stopGesture();
   }, { passive: false });
   canvas.addEventListener('touchcancel', stopGesture);
+  ['gesturestart', 'gesturechange'].forEach(function (type) {
+    document.addEventListener(type, function (event) { event.preventDefault(); }, { passive: false });
+  });
   canvas.addEventListener('mousedown', function (event) { event.preventDefault(); });
   canvas.addEventListener('click', function (event) {
     if (!frameWidth || Date.now() - lastTouch <= 500) return;
@@ -560,6 +620,28 @@
   ['back', 'forward', 'reload'].forEach(function (action) {
     document.getElementById(action).addEventListener('click', function () { queueInput(action); });
   });
+  ['scroll-up', 'scroll-down'].forEach(function (id, index) {
+    var button = document.getElementById(id);
+    function scroll() { queueInput('page-scroll', { direction: index ? 1 : -1 }); }
+    function repeat() {
+      scroll();
+      scrollTimer = setTimeout(repeat, 240);
+    }
+    function start() {
+      stopPageScroll();
+      scroll();
+      scrollTimer = setTimeout(repeat, 380);
+    }
+    button.addEventListener('mousedown', function (event) { if (event.button === 0) start(); });
+    button.addEventListener('mouseleave', stopPageScroll);
+    button.addEventListener('touchstart', function (event) { event.preventDefault(); start(); }, { passive: false });
+    button.addEventListener('touchend', stopPageScroll);
+    button.addEventListener('touchcancel', stopPageScroll);
+    button.addEventListener('contextmenu', function (event) { event.preventDefault(); });
+    button.addEventListener('click', function (event) { if (!event.detail) scroll(); });
+  });
+  window.addEventListener('mouseup', stopPageScroll);
+  window.addEventListener('blur', stopPageScroll);
   reconnect.addEventListener('click', connect);
   window.addEventListener('resize', scheduleResize);
   window.addEventListener('orientationchange', scheduleResize);
