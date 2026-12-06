@@ -234,29 +234,32 @@ async function runSession(ws, dpr, launch, bookmarks) {
     }
   }
 
-  async function panViewport(page, dx, dy) {
-    return page.evaluate(({ dx, dy }) => {
+  async function panViewport(page, layout, dx, dy) {
+    return page.evaluate(({ layout, dx, dy }) => {
       const visible = window.visualViewport;
       const root = document.scrollingElement;
       if (!visible || !root) return dy;
       const startY = visible.pageTop;
-      const x = Math.max(0, Math.min(root.scrollWidth - visible.width, visible.pageLeft + dx));
-      const y = Math.max(0, Math.min(root.scrollHeight - visible.height, startY + dy));
+      // CDP's layout offsets are measured from the scrollable area's top-left, even in RTL.
+      const minX = scrollX - layout.pageX;
+      const minY = scrollY - layout.pageY;
+      const x = minX + Math.max(0, Math.min(root.scrollWidth - visible.width, visible.pageLeft + dx - minX));
+      const y = minY + Math.max(0, Math.min(root.scrollHeight - visible.height, startY + dy - minY));
       const target = document.createElement('span');
       target.style.cssText = 'all: initial; position: absolute; left: 0; top: 0; width: 1px; height: 1px; visibility: hidden';
       document.documentElement.append(target);
       try {
         const { left, top } = target.getBoundingClientRect();
-        target.style.left = (x - scrollX - left) + 'px';
-        target.style.top = (y - scrollY - top) + 'px';
+        target.style.left = (x - scrollX - left + (visible.width - 1) / 2) + 'px';
+        target.style.top = (y - scrollY - top + (visible.height - 1) / 2) + 'px';
         // Align a target outside page content so Chromium scrolls the root visual viewport.
-        target.scrollIntoView({ block: 'start', inline: 'start', behavior: 'instant' });
+        target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       } finally {
         target.remove();
       }
       const remaining = dy - (visible.pageTop - startY);
       return Math.abs(remaining) >= 1 && Math.sign(remaining) === Math.sign(dy) ? remaining : 0;
-    }, { dx, dy });
+    }, { layout, dx, dy });
   }
 
   async function pinch(tab, msg) {
@@ -271,13 +274,13 @@ async function runSession(ws, dpr, launch, bookmarks) {
     const originY = clamp(msg.originY, y, 0, viewport.height - 1);
     tab.zoomChange++;
     if (scale !== before.scale) await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: scale });
-    const after = (await cdp.send('Page.getLayoutMetrics')).cssVisualViewport;
+    const { cssVisualViewport: after, cssLayoutViewport: layout } = await cdp.send('Page.getLayoutMetrics');
     tab.zoomChange++;
     tab.scale = after.scale;
     if (tab !== active || closed) return;
     const dx = before.pageX + originX / before.scale - (after.pageX + x / after.scale);
     const dy = before.pageY + originY / before.scale - (after.pageY + y / after.scale);
-    if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) await panViewport(tab.page, dx, dy);
+    if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) await panViewport(tab.page, layout, dx, dy);
   }
 
   async function capture() {
@@ -417,7 +420,9 @@ async function runSession(ws, dpr, launch, bookmarks) {
           scale: window.visualViewport?.scale || 1,
         }));
         const dy = Math.round(visible.height * 0.85) * msg.direction;
-        const remaining = visible.scale > 1 ? await panViewport(page, 0, dy) : dy;
+        const cdp = visible.scale > 1 && await tab.cdp;
+        const layout = cdp && (await cdp.send('Page.getLayoutMetrics')).cssLayoutViewport;
+        const remaining = layout ? await panViewport(page, layout, 0, dy) : dy;
         if (remaining) {
           await page.mouse.move(visible.width / 2, visible.height / 2);
           await page.mouse.wheel(0, remaining);

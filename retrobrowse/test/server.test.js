@@ -211,12 +211,14 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
       return res.writeHead(204).end();
     }
     userAgent = req.headers['user-agent'];
+    const rtl = url.pathname === '/rtl';
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.end(`<!doctype html><style>body { background: #008000; height: 6000px; }
+      body[dir="rtl"] { width: 1100px; }
       input { position: absolute; top: 50px; left: 50px; }
       aside { position: fixed; inset: 0 0 0 345px; overflow: auto; overscroll-behavior: contain; }
       aside div { height: 5000px; }</style>
-      <input><aside hidden><div></div></aside><script>
+      <body${rtl ? ' dir="rtl"' : ''}><input><aside hidden><div></div></aside><script>
         const reportLayout = () => fetch('/layout?value=' + encodeURIComponent(JSON.stringify({
           width: innerWidth, screenWidth: screen.width, dpr: devicePixelRatio,
           touchPoints: navigator.maxTouchPoints
@@ -226,8 +228,10 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
         const panel = document.querySelector('aside');
         const reportMotion = () => fetch('/motion?value=' + encodeURIComponent(JSON.stringify({
           scale: visualViewport.scale, top: visualViewport.pageTop, left: visualViewport.pageLeft,
-          scroll: scrollY, panel: panel.scrollTop, bottom: document.scrollingElement.scrollHeight - visualViewport.height
+          scroll: scrollY, panel: panel.scrollTop, bottom: document.scrollingElement.scrollHeight - visualViewport.height,
+          rtl: ${rtl}
         })));
+        if (${rtl}) reportMotion();
         window.addEventListener('scroll', reportMotion);
         visualViewport.addEventListener('resize', () => {
           panel.hidden = visualViewport.scale === 1;
@@ -369,6 +373,20 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
     .find((event) => event.panel > 0), 'held page down reaches the panel at the document edge');
   await touch('touchEnd', []);
   assert.ok(Math.abs(panelScrolled.top - panelScrolled.bottom) <= 1);
+
+  await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port + '/rtl');
+  await page.locator('#address').press('Enter');
+  await until(() => motion.find((event) => event.rtl && event.scale === 1), 'RTL page load');
+  await touch('touchStart', [[150, 320], [250, 320]]);
+  await touch('touchMove', [[100, 320], [300, 320]]);
+  await touch('touchEnd', []);
+  const rtlZoom = await until(() => motion.find((event) => event.rtl && event.scale > 1.9 &&
+    Math.abs(event.left - 100) <= 2), 'RTL centered zoom');
+  await touch('touchStart', [[100, 320], [200, 320]]);
+  await touch('touchMove', [[600, 320], [700, 320]]);
+  await touch('touchEnd', []);
+  await until(() => motion.slice(motion.indexOf(rtlZoom) + 1)
+    .find((event) => Math.abs(event.left - (rtlZoom.left - 250)) <= 2), 'RTL pan into negative origin');
 });
 
 test('automatically reconnects after server restart, restores both tabs, and redirects on authentication failure', async (t) => {
