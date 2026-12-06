@@ -130,7 +130,6 @@
   }
 
   function saveTabs(message) {
-    if (!message || !message.tabs.length) return;
     var selected = 0;
     var urls = [];
     message.tabs.forEach(function (tab) {
@@ -140,7 +139,8 @@
     });
     savedTabs = urls.length ? { urls: urls, active: selected } : null;
     try {
-      window.sessionStorage.setItem(storageKey, JSON.stringify(savedTabs));
+      if (savedTabs) window.sessionStorage.setItem(storageKey, JSON.stringify(savedTabs));
+      else window.sessionStorage.removeItem(storageKey);
     } catch (error) {}
   }
 
@@ -321,7 +321,7 @@
       } else if (msg.type === 'tabs') {
         latestTabs = msg;
         applyTabs(msg);
-        if (!restoring) saveTabs(msg);
+        if (!restoring || !msg.tabs.length) saveTabs(msg);
       } else if (msg.type === 'state') {
         latestState = msg;
         if (!restoring && msg.tab === activeTab) applyState(msg);

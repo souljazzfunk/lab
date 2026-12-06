@@ -56,9 +56,9 @@ async function runSession(ws, dpr, launch) {
   const disconnected = new Promise((resolve) => ws.once('close', resolve));
 
   function updateTabs() {
-    if (restoring) return;
+    if (restoring && tabs.size) return;
     const next = JSON.stringify({
-      type: 'tabs', active: active?.id,
+      type: 'tabs', active: tabs.size ? active?.id : undefined,
       tabs: [...tabs.values()].map(({ page, id, title, restoredUrl }) => {
         const current = restoredUrl || page.url();
         return {
@@ -122,7 +122,10 @@ async function runSession(ws, dpr, launch) {
       if (tab === active) {
         const next = tab.returnTo && tabs.has(tab.returnTo.id) ? tab.returnTo : recent.at(-1);
         if (next) activate(next);
-        else ws.close(1000);
+        else {
+          updateTabs();
+          ws.close(1000);
+        }
       } else updateTabs();
     });
     if (!restoring) activate(tab);

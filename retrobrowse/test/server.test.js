@@ -434,7 +434,7 @@ test('opens target-blank, window.open, and modified links in tabs that can be sw
       '/blank': ['Blank link', '#008000', '<p>First new tab</p>'],
       '/popup': ['Script popup', '#000080', '<a href="/inside">Open in same tab</a>'],
       '/inside': ['Popup history', '#800080', '<p>Popup history</p>'],
-      '/modified': ['Modified link', '#808000', '<p>Modified link</p>'],
+      '/modified': ['Modified link', '#808000', '<button onclick="window.close()">Close this tab</button>'],
     };
     const [title, background, body] = routes[req.url] || routes['/'];
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -525,4 +525,11 @@ test('opens target-blank, window.open, and modified links in tabs that can be sw
   await until(() => modifiedLoads > loadsBeforeBack, 'reload of the still-open popup');
   await active('/modified');
   await tabs(2).waitFor();
+  await tabs(2).click();
+  await page.getByRole('button', { name: 'Blank link を閉じる', exact: true }).click();
+  await tabs(1).waitFor();
+  await color([128, 128, 0]);
+  await remote.tap({ position: { x: 80, y: 58 } });
+  await page.locator('#welcome').waitFor();
+  assert.equal(await address.inputValue(), '');
 });
