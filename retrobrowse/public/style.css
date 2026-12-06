@@ -94,3 +94,4 @@ input::placeholder { color: #afbed1; }
 }
 
 .login form > * { margin: 0 0 12px; flex: none; }
+.login-error { color: #ffb4ab; }

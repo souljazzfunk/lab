@@ -13,7 +13,6 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/client.js', ['client.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
-  ['/login', ['login.html', 'text/html; charset=utf-8']],
 ]);
 const csp = "default-src 'self'; img-src 'self' blob:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
@@ -64,6 +63,12 @@ function startServer({
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('Cache-Control', 'no-store');
     const finish = (status, body = '') => res.writeHead(status).end(body);
+    const renderLogin = (status, error) => {
+      const template = readFileSync(path.join(__dirname, 'public', 'login.html'), 'utf8');
+      const alert = error ? '<p class="login-error" role="alert">' + error + '</p>' : '';
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return finish(status, template.replace('<!-- login-error -->', alert));
+    };
     if (!validHost(req)) return finish(403);
     if (req.method === 'POST' && req.url === '/login' && password) {
       if (!sameOrigin(req, req.headers.origin || req.headers.referer)) return finish(403);
@@ -84,8 +89,7 @@ function startServer({
       const failures = previous && now - previous.lastFailure < 15 * 60 * 1000 ? previous.count : 0;
       if (failures && previous.retryAt > now) {
         res.setHeader('Retry-After', Math.ceil((previous.retryAt - now) / 1000));
-        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-        return finish(429, 'ログインの試行回数が多すぎます。時間をおいて再試行してください。');
+        return renderLogin(429, 'ログインの試行回数が多すぎます。時間をおいて再試行してください。');
       }
       const submitted = new URLSearchParams(Buffer.concat(chunks).toString()).get('password') || '';
       if (!timingSafeEqual(digest(submitted), passwordHash)) {
@@ -105,6 +109,9 @@ function startServer({
     }
     if (req.method !== 'GET') return finish(405);
     const pathname = req.url.split('?')[0];
+    if (pathname === '/login') {
+      return renderLogin(200, req.url === '/login?error=1' ? 'パスワードが違います。もう一度入力してください。' : '');
+    }
     if (pathname === '/' && !authorized(req)) {
       res.setHeader('Location', '/login');
       return finish(303);

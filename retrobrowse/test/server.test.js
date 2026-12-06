@@ -73,6 +73,7 @@ test('applies a login cooldown to the peer IP even if forwarded addresses change
   assert.equal(res.status, 429);
   assert.ok(Number(res.headers.get('retry-after')) > 0);
   assert.equal(res.headers.get('set-cookie'), null);
+  assert.match(await res.text(), /role="alert">ログインの試行回数が多すぎます/);
 });
 
 test('resizes JPEGs and forwards navigation, taps, long press, scrolling and text over WebSocket', async (t) => {
@@ -175,6 +176,9 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   t.after(() => viewer.close());
   const page = await viewer.newPage({ viewport: { width: 1024, height: 768 }, userAgent: ios12, hasTouch: true });
   await page.goto('http://127.0.0.1:' + app.server.address().port);
+  await page.getByLabel('サーバーのパスワード').fill('wrong-fixture-password');
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await page.getByRole('alert').filter({ hasText: 'パスワードが違います' }).waitFor();
   await page.getByLabel('サーバーのパスワード').fill('fixture-password');
   await page.getByRole('button', { name: '接続', exact: true }).click();
   await page.getByText('接続済み', { exact: true }).waitFor();
