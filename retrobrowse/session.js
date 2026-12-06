@@ -271,8 +271,8 @@ async function runSession(ws, dpr, launch, bookmarks) {
     }, { layout, dx, dy });
   }
 
-  async function scrollPanel(page, direction, step, jumpDocument) {
-    return page.evaluate(({ direction, step, jumpDocument }) => {
+  async function scrollPanel(page, options) {
+    return page.evaluate(({ direction, step, jumpDocument, wheelOnMiss }) => {
       const root = document.scrollingElement;
       if (jumpDocument && root) {
         const before = scrollY;
@@ -298,6 +298,7 @@ async function runSession(ws, dpr, launch, bookmarks) {
       }
       const hit = hitTest(document.elementFromPoint(x, y), x, y);
       if (hit === false) return true;
+      let found = false;
       for (let panel = hit; panel; panel = panel.assignedSlot || panel.parentElement ||
         panel.getRootNode().host || panel.ownerDocument.defaultView.frameElement) {
         if (panel === root || panel.scrollHeight <= panel.clientHeight) continue;
@@ -308,12 +309,13 @@ async function runSession(ws, dpr, launch, bookmarks) {
             ? getComputedStyle(owner.body).overflowY : html.overflowY;
           if (/^(hidden|clip)$/.test(overflow)) continue;
         } else if (!/^(auto|scroll|overlay)$/.test(getComputedStyle(panel).overflowY)) continue;
+        found = true;
         const before = panel.scrollTop;
         panel.scrollBy({ top: step ?? panel.scrollHeight * direction, behavior: 'instant' });
         if (panel.scrollTop !== before) break;
       }
-      return false;
-    }, { direction, step, jumpDocument });
+      return wheelOnMiss && !found;
+    }, options);
   }
 
   async function pinch(tab, msg) {
@@ -487,7 +489,13 @@ async function runSession(ws, dpr, launch, bookmarks) {
         const remaining = layout ? await panViewport(page, layout, 0, dy) : dy;
         if (jump || visible.locked) {
           if (!layout || Math.abs(dy - remaining) < 1 || visible.documentHeight <= layout.clientHeight) {
-            if (await scrollPanel(page, msg.direction, jump ? null : dy, jump && !visible.locked && !layout)) {
+            const wheel = await scrollPanel(page, {
+              direction: msg.direction,
+              step: jump ? null : dy,
+              jumpDocument: jump && !visible.locked && !layout,
+              wheelOnMiss: visible.locked,
+            });
+            if (wheel) {
               await page.mouse.move(visible.width / 2, visible.height / 2);
               await page.mouse.wheel(0, jump ? 10_000_000 * msg.direction : dy);
             }

@@ -239,10 +239,18 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
       return res.end(`<!doctype html><style>
         ${lock} { overflow: hidden; } body { height: 6000px; }
         ${scope === 'auto' ? 'html { overflow: auto; }' : ''}
-        dialog { width: 65vw; height: 65vh; overflow: auto; }
+        dialog { width: 65vw; height: 65vh; overflow: ${scope === 'closed' ? 'hidden' : 'auto'}; }
       </style><dialog><div style="height:5000px"></div></dialog><script>
-        const panel = document.querySelector('dialog');
-        panel.showModal();
+        const dialog = document.querySelector('dialog');
+        let panel = dialog;
+        if (${scope === 'closed'}) {
+          const host = dialog.firstElementChild;
+          host.style.height = 'auto';
+          const shadow = host.attachShadow({ mode: 'closed' });
+          shadow.innerHTML = '<main style="height:65vh;overflow:auto;overscroll-behavior:contain"><div style="height:5000px"></div></main>';
+          panel = shadow.querySelector('main');
+        }
+        dialog.showModal();
         const report = () => fetch('/motion?value=' + encodeURIComponent(JSON.stringify({
           lock: ${JSON.stringify(scope)}, scale: visualViewport.scale, top: visualViewport.pageTop, scroll: scrollY,
           panel: panel.scrollTop, panelBottom: panel.scrollHeight - panel.clientHeight
@@ -501,6 +509,17 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   const autoViewport = await holdScroll(down, (event) => event.lock === 'auto' && event.scroll > 4000,
     'held down scrolls the viewport when html, not body, controls overflow');
   assert.equal(autoViewport.panel, 0);
+
+  await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port + '/locked?scope=closed');
+  await page.locator('#address').press('Enter');
+  await until(() => motion.find((event) => event.lock === 'closed'), 'locked dialog with a closed shadow root');
+  await down.tap();
+  const closedStep = await until(() => motion.find((event) => event.lock === 'closed' && event.panel > 0),
+    'short down uses native wheel in the closed shadow root');
+  assert.ok(Math.abs(closedStep.panel - step) <= 1);
+  const closedBottom = await holdScroll(down, (event) => event.lock === 'closed' && event.panel === event.panelBottom,
+    'held down uses native wheel to reach the closed shadow panel bottom');
+  assert.equal(closedBottom.scroll, 0);
 });
 
 test('automatically reconnects after server restart, restores both tabs, and redirects on authentication failure', async (t) => {
