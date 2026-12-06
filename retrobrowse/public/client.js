@@ -132,11 +132,13 @@
   function saveTabs(message) {
     if (!message || !message.tabs.length) return;
     var selected = 0;
-    var urls = message.tabs.map(function (tab, index) {
-      if (tab.id === message.active) selected = index;
-      return tab.url;
+    var urls = [];
+    message.tabs.forEach(function (tab) {
+      if (typeof tab.url !== 'string') return;
+      if (tab.id === message.active) selected = urls.length;
+      urls.push(tab.url);
     });
-    savedTabs = { urls: urls, active: selected };
+    savedTabs = urls.length ? { urls: urls, active: selected } : null;
     try {
       window.sessionStorage.setItem(storageKey, JSON.stringify(savedTabs));
     } catch (error) {}

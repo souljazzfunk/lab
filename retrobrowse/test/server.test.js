@@ -284,7 +284,8 @@ test('automatically reconnects after server restart, restores both tabs, and red
   const fixture = http.createServer((req, res) => {
     res.setHeader('Content-Type', 'text/html');
     res.end(req.url === '/second'
-      ? '<title>Second tab</title><style>body { background: #008000; }</style>'
+      ? '<title>Second tab</title><style>body { background: #008000; }</style>' +
+        '<a href="/oversized#' + 'x'.repeat(4096) + '" target="_blank">Oversized tab</a>'
       : '<title>First tab</title><style>body { background: #ff0000; }</style>' +
         '<a href="/second" target="_blank">Second tab</a>');
   });
@@ -318,6 +319,15 @@ test('automatically reconnects after server restart, restores both tabs, and red
   const tabs = page.getByRole('button', { name: 'タブ 2', exact: true });
   await tabs.waitFor();
   await page.waitForFunction((url) => document.querySelector('#address').value === url, target + '/second');
+  await page.waitForFunction(() => document.querySelector('canvas').getContext('2d')
+    .getImageData(100, 100, 1, 1).data[1] > 100);
+  await page.locator('canvas').tap({ position: { x: 36, y: 17 } });
+  const threeTabs = page.getByRole('button', { name: 'タブ 3', exact: true });
+  await threeTabs.waitFor();
+  await page.waitForFunction(() => document.querySelector('#address').value.length > 4096);
+  await threeTabs.click();
+  await page.getByRole('button', { name: 'Second tab', exact: true }).click();
+  await page.waitForFunction((url) => document.querySelector('#address').value === url, target + '/second');
   const otherViewer = await context.newPage();
   await otherViewer.goto('http://127.0.0.1:' + port);
   await otherViewer.locator('#welcome').waitFor();
@@ -329,6 +339,7 @@ test('automatically reconnects after server restart, restores both tabs, and red
   app = await startServer({ port, password: 'test password', dataDir, executablePath });
   await page.getByText('接続済み', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.restartMarker), true, 'must not reload the viewer');
+  await tabs.waitFor();
   await page.waitForFunction((url) => document.querySelector('#address').value === url, target + '/second');
   await page.waitForFunction(() => {
     const pixel = document.querySelector('canvas').getContext('2d').getImageData(100, 100, 1, 1).data;

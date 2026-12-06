@@ -26,12 +26,15 @@ function destination(value) {
 }
 
 function restoreUrl(value) {
-  if (typeof value !== 'string' || value.length > 4096) return 'about:blank';
+  if (value === 'about:blank') return value;
+  if (typeof value !== 'string' || value.length > 4096) return null;
   try {
     const url = new URL(value);
-    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && url.href.length <= 4096) {
+      return url.href;
+    }
   } catch {}
-  return 'about:blank';
+  return null;
 }
 
 async function runSession(ws, dpr, launch) {
@@ -57,8 +60,11 @@ async function runSession(ws, dpr, launch) {
     const next = JSON.stringify({
       type: 'tabs', active: active?.id,
       tabs: [...tabs.values()].map(({ page, id, title, restoredUrl }) => {
-        const url = restoredUrl || restoreUrl(page.url());
-        return { id, url, title: title || (url === 'about:blank' ? '空白のページ' : url.slice(0, 200)) };
+        const current = restoredUrl || page.url();
+        return {
+          id, url: restoreUrl(current),
+          title: title || ((!current || current === 'about:blank') ? '空白のページ' : current.slice(0, 200)),
+        };
       }),
     });
     if (next !== tabState && ws.readyState === WebSocket.OPEN) {
@@ -354,7 +360,8 @@ async function runSession(ws, dpr, launch) {
       if (msg.type === 'dialog-answer') return answerDialog(msg);
       if (msg.type === 'ping') return send({ type: 'pong' });
       if (msg.type === 'restore-tab') {
-        if (!restorationRequested && restoreEntries.length < maxTabs) restoreEntries.push(restoreUrl(msg.url));
+        const url = restoreUrl(msg.url);
+        if (url !== null && !restorationRequested && restoreEntries.length < maxTabs) restoreEntries.push(url);
         return;
       }
       const acknowledgedInput = msg.ack === true && (msg.type === 'text' || msg.type === 'key');
