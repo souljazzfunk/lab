@@ -76,7 +76,7 @@ async function runSession(ws, dpr, launch) {
       if (!closed) send({ type: 'error', message: '開けるタブは 8 個までです。' });
       return;
     }
-    const tab = { id: ++nextTabId, page, title: '', opener: active };
+    const tab = { id: ++nextTabId, page, title: '', opener: active, fresh: !active };
     tabs.set(tab.id, tab);
     tab.prepared = context.newCDPSession(page).then(async (session) => {
       await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
@@ -90,6 +90,7 @@ async function runSession(ws, dpr, launch) {
     page.on('framenavigated', (remoteFrame) => {
       if (remoteFrame === page.mainFrame()) {
         tab.title = '';
+        if (page.url() !== 'about:blank') tab.fresh = false;
         updateTabs();
       }
     });
@@ -159,7 +160,10 @@ async function runSession(ws, dpr, launch) {
     if (activation !== selected || page.url() !== url || closed) return;
     tab.title = title.slice(0, 200);
     updateTabs();
-    const next = JSON.stringify({ type: 'state', tab: tab.id, url, editable: focused.some(Boolean) });
+    const next = JSON.stringify({
+      type: 'state', tab: tab.id, url, editable: focused.some(Boolean),
+      welcome: tab.fresh && url === 'about:blank',
+    });
     if (next !== state && ws.readyState === WebSocket.OPEN) {
       ws.send(next);
       state = next;

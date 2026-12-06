@@ -100,7 +100,7 @@
   }
 
   function applyState(state) {
-    welcome.hidden = state.url !== 'about:blank';
+    welcome.hidden = !state.welcome;
     if (document.activeElement !== address) {
       address.value = state.url === 'about:blank' ? '' : state.url;
     }
@@ -125,6 +125,7 @@
       pendingFrame = null;
       frameWidth = 0;
       stopGesture();
+      welcome.hidden = true;
       context.clearRect(0, 0, canvas.width, canvas.height);
       if (document.activeElement !== address) address.value = '';
       if (document.activeElement === typing) typing.blur();

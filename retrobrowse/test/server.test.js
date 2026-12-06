@@ -306,7 +306,13 @@ test('opens target-blank, window.open, and modified links in tabs that can be sw
     const routes = {
       '/': ['Opener', '#800000',
         '<a href="/blank" target="_blank">target blank</a>' +
-        '<button onclick="window.open(\'/popup\')">window.open</button><a href="/modified">modified click</a>'],
+        '<button onclick="window.open(\'/popup\')">window.open</button><a href="/modified">modified click</a>' +
+        '<button id="write">Write a blank popup</button><script>' +
+        'document.getElementById("write").onclick = () => {' +
+        'const popup = window.open(); popup.document.write(' +
+        '`<title>Written popup</title><body style="background:#008080">Written content</body>`);' +
+        'popup.document.close(); };' +
+        '</script>'],
       '/blank': ['Blank link', '#008000', '<p>First new tab</p>'],
       '/popup': ['Script popup', '#000080', '<a href="/inside">Open in same tab</a>'],
       '/inside': ['Popup history', '#800080', '<p>Popup history</p>'],
@@ -365,6 +371,14 @@ test('opens target-blank, window.open, and modified links in tabs that can be sw
   await page.getByRole('button', { name: '戻る' }).click();
   await active('/');
   await tabs(1).waitFor();
+  await color([128, 0, 0]);
+  await remote.tap({ position: { x: 80, y: 180 } });
+  await color([0, 128, 128]);
+  assert.equal(await address.inputValue(), '');
+  await page.locator('#welcome').waitFor({ state: 'hidden' });
+  await tabs(2).click();
+  await page.getByRole('button', { name: 'Written popup を閉じる', exact: true }).click();
+  await active('/');
   await color([128, 0, 0]);
   await page.waitForTimeout(550);
   await remote.click({ position: { x: 80, y: 140 }, button: 'middle' });
