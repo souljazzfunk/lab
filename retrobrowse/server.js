@@ -4,7 +4,7 @@ const { readFileSync, mkdirSync, writeFileSync, linkSync, renameSync, unlinkSync
 const path = require('node:path');
 const { chromium } = require('playwright');
 const { WebSocket, WebSocketServer } = require('ws');
-const { runSession } = require('./session');
+const { runSession, restoreUrl } = require('./session');
 
 const loopback = new Set(['127.0.0.1', '[::1]', '::1', 'localhost']);
 const authCookie = 'retrobrowse_session';
@@ -77,6 +77,62 @@ function signingKey(dataDir, password) {
   return password ? createHmac('sha256', secret).update('cookie signing\0').update(password).digest() : null;
 }
 
+function createBookmarkStore(dataDir) {
+  const filename = path.join(dataDir, 'bookmarks.json');
+  const limit = 100;
+  const clients = new Set();
+  const normalize = (value) => value === 'about:blank' ? null : restoreUrl(value);
+  let entries = [];
+  try {
+    const saved = JSON.parse(readFileSync(filename, 'utf8'));
+    if (!Array.isArray(saved)) throw new Error('Invalid RetroBrowse bookmarks file');
+    for (const item of saved) {
+      const url = normalize(item?.url);
+      if (url && !entries.some((entry) => entry.url === url)) {
+        entries.push({ url, title: typeof item.title === 'string' ? item.title.slice(0, 200) : '' });
+      }
+      if (entries.length >= limit) break;
+    }
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const send = (ws) => {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'bookmarks', entries }));
+  };
+  function save(next) {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    const temporary = filename + '.' + randomBytes(8).toString('hex');
+    writeFileSync(temporary, JSON.stringify(next), { mode: 0o600, flag: 'wx' });
+    try {
+      renameSync(temporary, filename);
+    } catch (error) {
+      unlinkSync(temporary);
+      throw error;
+    }
+    entries = next;
+    for (const ws of clients) send(ws);
+  }
+  const has = (url) => entries.some((entry) => entry.url === url);
+  return {
+    subscribe(ws) {
+      clients.add(ws);
+      ws.once('close', () => clients.delete(ws));
+      send(ws);
+    },
+    has,
+    add(value, title) {
+      const url = normalize(value);
+      if (!url || has(url)) return true;
+      if (entries.length >= limit) return false;
+      save([...entries, { url, title: title.trim().slice(0, 200) }]);
+      return true;
+    },
+    remove(url) {
+      if (has(url)) save(entries.filter((entry) => entry.url !== url));
+    },
+  };
+}
+
 function startServer({
   host = '127.0.0.1', port = 8080, password = '', secureCookie = false,
   dataDir = path.join(__dirname, '.retrobrowse-data'),
@@ -90,6 +146,7 @@ function startServer({
   }
   if (![1, 2].includes(dpr)) throw new Error('RETROBROWSE_DPR must be 1 or 2');
   const key = signingKey(dataDir, password);
+  const bookmarks = createBookmarkStore(dataDir);
   const signature = (expires) => createHmac('sha256', key).update(expires).digest();
   const nowSeconds = () => Math.floor(Date.now() / 1000);
   const passwordHash = digest(password);
@@ -212,7 +269,8 @@ function startServer({
       }, 30000);
       ws.on('pong', () => { alive = true; });
       ws.once('close', () => clearInterval(heartbeat));
-      const session = runSession(ws, dpr, () => chromium.launch({ executablePath, chromiumSandbox: true }));
+      bookmarks.subscribe(ws);
+      const session = runSession(ws, dpr, () => chromium.launch({ executablePath, chromiumSandbox: true }), bookmarks);
       sessions.add(session);
       session.finally(() => sessions.delete(session));
     });

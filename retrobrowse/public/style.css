@@ -53,7 +53,7 @@ input::placeholder { color: #afbed1; }
 
 #reconnect { min-height: 28px; margin-left: 8px; }
 
-#tab-list {
+#tab-list, #bookmarks-panel {
   position: absolute;
   top: 100%;
   right: 8px;
@@ -81,6 +81,14 @@ input::placeholder { color: #afbed1; }
 }
 .tab-row button + button { margin-left: 6px; }
 
+#bookmark-toggle { min-width: 44px; font-size: 21px; }
+#bookmark-toggle[aria-pressed="true"] { color: #ffda77; }
+#bookmarks-panel { max-width: 510px; }
+#bookmarks-heading, #bookmarks-empty { margin: 6px 6px 12px; }
+#bookmarks-heading { font-size: 17px; }
+#bookmarks-panel button { min-width: 44px; min-height: 44px; }
+.bookmark-label { display: block; overflow: hidden; text-overflow: ellipsis; }
+.bookmark-url { color: #bfd1e8; font-size: 13px; }
 
 #screen {
   position: relative;

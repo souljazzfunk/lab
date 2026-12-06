@@ -12,6 +12,12 @@
   var status = document.getElementById('status');
   var tabsButton = document.getElementById('tabs-button');
   var tabList = document.getElementById('tab-list');
+  var bookmarkToggle = document.getElementById('bookmark-toggle');
+  var bookmarksButton = document.getElementById('bookmarks-button');
+  var bookmarksPanel = document.getElementById('bookmarks-panel');
+  var bookmarksEmpty = document.getElementById('bookmarks-empty');
+  var bookmarkList = document.getElementById('bookmark-list');
+  var bookmarks = [], currentUrl = '';
   var activeTab;
   var socket, ready, dpr, frameWidth, frameHeight, pendingFrame, decoding, generation = 0;
   var request, retryTimer, connectTimer, pingTimer, retryDelay = 500, authRequired = false;
@@ -115,7 +121,13 @@
   }
 
   function applyState(state) {
+    var showWelcome = state.welcome && welcome.hidden;
     welcome.hidden = !state.welcome;
+    currentUrl = state.url;
+    updateBookmarkToggle();
+    if (showWelcome && bookmarks.length && latestTabs && latestTabs.tabs.some(function (tab) {
+      return tab.id === activeTab && tab.url === 'about:blank';
+    })) showBookmarks(true);
     if (document.activeElement !== address) {
       address.value = state.url === 'about:blank' ? '' : state.url;
     }
@@ -129,8 +141,66 @@
   }
 
   function showTabs(open) {
+    if (open) showBookmarks(false);
     tabList.hidden = !open;
     tabsButton.setAttribute('aria-expanded', String(open));
+  }
+
+  function showBookmarks(open) {
+    if (open) showTabs(false);
+    bookmarksPanel.hidden = !open;
+    bookmarksButton.setAttribute('aria-expanded', String(open));
+  }
+
+  function updateBookmarkToggle() {
+    var saved = bookmarks.some(function (bookmark) { return bookmark.url === currentUrl; });
+    bookmarkToggle.disabled = !ready || restoring || !/^https?:\/\//i.test(currentUrl) || currentUrl.length > 4096;
+    bookmarkToggle.textContent = saved ? '★' : '☆';
+    bookmarkToggle.setAttribute('aria-pressed', String(saved));
+  }
+
+  function bookmarkButton(label, action) {
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.addEventListener('click', action);
+    return button;
+  }
+
+  function renderBookmarks(entries) {
+    bookmarks = entries;
+    updateBookmarkToggle();
+    bookmarksEmpty.hidden = bookmarks.length > 0;
+    bookmarkList.textContent = '';
+    bookmarks.forEach(function (bookmark) {
+      var row = document.createElement('div');
+      row.className = 'tab-row';
+      var label = bookmark.title || bookmark.url;
+      function open(newTab) {
+        if (document.activeElement === address) address.blur();
+        queueInput('bookmark-open', { url: bookmark.url, newTab: newTab });
+        showBookmarks(false);
+      }
+      var select = bookmarkButton('', function () { open(false); });
+      var title = document.createElement('span');
+      title.className = 'bookmark-label';
+      title.textContent = label;
+      select.appendChild(title);
+      if (label !== bookmark.url) {
+        var url = document.createElement('span');
+        url.className = 'bookmark-label bookmark-url';
+        url.textContent = bookmark.url;
+        select.appendChild(url);
+      }
+      var newTab = bookmarkButton('＋', function () { open(true); });
+      newTab.setAttribute('aria-label', label + ' を新しいタブで開く');
+      var remove = bookmarkButton('×', function () { queueInput('bookmark-remove', { url: bookmark.url }); });
+      remove.setAttribute('aria-label', label + ' をブックマークから削除');
+      row.appendChild(select);
+      row.appendChild(newTab);
+      row.appendChild(remove);
+      bookmarkList.appendChild(row);
+    });
   }
 
   function saveTabs(message) {
@@ -154,6 +224,8 @@
   function applyTabs(message) {
     if (activeTab !== message.active) {
       activeTab = message.active;
+      currentUrl = '';
+      updateBookmarkToggle();
       generation++;
       pendingFrame = null;
       frameWidth = 0;
@@ -223,6 +295,9 @@
 
   function retry(message) {
     ready = false;
+    bookmarksButton.disabled = true;
+    updateBookmarkToggle();
+    showBookmarks(false);
     reconnect.hidden = false;
     tabsButton.disabled = true;
     showTabs(false);
@@ -264,6 +339,8 @@
     inputQueue = [];
     inputInFlight = false;
     activeTab = undefined;
+    currentUrl = '';
+    updateBookmarkToggle();
     tabsButton.disabled = true;
     tabsButton.textContent = 'タブ 0';
     tabList.textContent = '';
@@ -324,7 +401,10 @@
           saveTabs(latestTabs);
         }
         status.textContent = '接続済み';
+        bookmarksButton.disabled = false;
         if (latestState && latestState.tab === activeTab) applyState(latestState);
+      } else if (msg.type === 'bookmarks') {
+        renderBookmarks(msg.entries);
       } else if (msg.type === 'tabs') {
         latestTabs = msg;
         applyTabs(msg);
@@ -459,8 +539,21 @@
     openKeyboard();
   });
   tabsButton.addEventListener('click', function () { showTabs(tabList.hidden); });
+  bookmarksButton.addEventListener('click', function () { showBookmarks(bookmarksPanel.hidden); });
+  bookmarkToggle.addEventListener('click', function () {
+    var saved = bookmarkToggle.getAttribute('aria-pressed') === 'true';
+    queueInput(saved ? 'bookmark-remove' : 'bookmark-add', { url: currentUrl });
+  });
+  address.addEventListener('focus', function () {
+    if (!address.value && ready && !restoring) showBookmarks(true);
+  });
+  address.addEventListener('input', function () {
+    if (!ready || restoring) return;
+    showBookmarks(!address.value);
+  });
   document.getElementById('navigation').addEventListener('submit', function (event) {
     event.preventDefault();
+    showBookmarks(false);
     queueInput('navigate', { value: address.value });
     address.blur();
   });

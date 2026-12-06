@@ -371,6 +371,73 @@ test('automatically reconnects after server restart, restores both tabs, and red
   assert.equal(new URL(page.url()).pathname, '/login');
 });
 
+test('toggles shared bookmarks, opens them in either tab, and retains them after restart', async (t) => {
+  const dataDir = await mkdtemp(path.join(homedir(), '.retrobrowse-test-'));
+  const fixture = http.createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end('<title>ブックマークのテスト</title>');
+  });
+  await new Promise((resolve) => fixture.listen(0, '127.0.0.1', resolve));
+  let app, viewer;
+  t.after(async () => {
+    await viewer?.close();
+    await app?.close();
+    await new Promise((resolve) => fixture.close(resolve));
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const options = { password: 'bookmark password', dataDir, executablePath };
+  app = await startServer({ ...options, port: 0 });
+  const port = app.server.address().port;
+  const origin = 'http://127.0.0.1:' + port;
+  const target = 'http://127.0.0.1:' + fixture.address().port + '/';
+  viewer = await chromium.launch({ executablePath, chromiumSandbox: true });
+  const context = await viewer.newContext({ viewport: { width: 1024, height: 768 } });
+  const first = await context.newPage();
+  await first.goto(origin);
+  await first.getByLabel('サーバーのパスワード').fill(options.password);
+  await first.getByRole('button', { name: '接続', exact: true }).click();
+  await first.getByText('接続済み', { exact: true }).waitFor();
+  const second = await context.newPage();
+  await second.goto(origin);
+  await second.getByText('接続済み', { exact: true }).waitFor();
+  await second.locator('#address').focus();
+  await second.getByText('ブックマークはまだありません。').waitFor();
+  const address = first.locator('#address');
+  await address.fill(target);
+  await address.press('Enter');
+  const star = first.locator('#bookmark-toggle');
+  await first.waitForFunction(() => !document.getElementById('bookmark-toggle').disabled);
+  await first.locator('#tabs-button').click();
+  await first.locator('#tab-list').getByRole('button', { name: 'ブックマークのテスト', exact: true }).waitFor();
+  await first.locator('#tabs-button').click();
+  await star.click();
+  await first.locator('#bookmark-toggle[aria-pressed="true"]').waitFor();
+  const entry = (page) => page.locator('#bookmark-list button').filter({ hasText: target });
+  await entry(second).click();
+  await second.waitForFunction((url) => document.querySelector('#address').value === url, target);
+  assert.equal(await second.locator('#tabs-button').textContent(), 'タブ 1');
+
+  await app.close();
+  app = await startServer({ ...options, port });
+  await first.getByText('接続済み', { exact: true }).waitFor();
+  await first.locator('#bookmark-toggle[aria-pressed="true"]').waitFor();
+  assert.equal(await first.locator('#bookmarks-panel').isHidden(), true);
+  await first.locator('#bookmarks-button').click();
+  await first.getByRole('button', { name: 'ブックマークのテスト を新しいタブで開く' }).click();
+  await first.getByRole('button', { name: 'タブ 2', exact: true }).waitFor();
+  await first.locator('#bookmark-toggle[aria-pressed="true"]').waitFor();
+  await star.click();
+  await first.locator('#bookmark-toggle[aria-pressed="false"]').waitFor();
+  await second.getByText('接続済み', { exact: true }).waitFor();
+  await second.locator('#bookmarks-button').click();
+  await second.getByText('ブックマークはまだありません。').waitFor();
+  await star.click();
+  await first.locator('#bookmark-toggle[aria-pressed="true"]').waitFor();
+  await first.locator('#bookmarks-button').click();
+  await first.getByRole('button', { name: 'ブックマークのテスト をブックマークから削除' }).click();
+  await first.getByText('ブックマークはまだありません。').waitFor();
+});
+
 test('relays native dialogs to the viewer and returns accept, cancel and prompt text to the remote site', async (t) => {
   const answers = [];
   const fixture = http.createServer((req, res) => {

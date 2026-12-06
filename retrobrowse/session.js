@@ -37,7 +37,7 @@ function restoreUrl(value) {
   return null;
 }
 
-async function runSession(ws, dpr, launch) {
+async function runSession(ws, dpr, launch, bookmarks) {
   let browser, context, active, viewport, frame, stream, pendingResize = false;
   let state = '', tabState = '', nextTabId = 0, activation = 0, queue = Promise.resolve(), queued = 0, closed = false;
   let dialogId = 0, pendingDialog;
@@ -249,6 +249,7 @@ async function runSession(ws, dpr, launch) {
 
   async function dispatch(msg) {
     if (msg.type === 'restore') return restoreTabs(msg.active);
+    if (msg.type === 'bookmark-remove') return bookmarks.remove(msg.url);
     if (msg.type === 'tab-switch' || msg.type === 'tab-close') {
       const target = tabs.get(msg.id);
       if (!target) return;
@@ -283,6 +284,32 @@ async function runSession(ws, dpr, launch) {
       case 'navigate': {
         const url = typeof msg.value === 'string' && msg.value.length <= 4096 && destination(msg.value);
         if (url) await page.goto(url, { waitUntil: 'commit' });
+        break;
+      }
+      case 'bookmark-add': {
+        const url = page.url();
+        if (msg.url !== url || !restoreUrl(url) || url === 'about:blank') break;
+        const title = await page.title().catch(() => '');
+        if (!closed && tab === active && page.url() === url && !bookmarks.add(url, title)) {
+          send({ type: 'error', message: 'ブックマークは 100 件まで保存できます。' });
+        }
+        break;
+      }
+      case 'bookmark-open': {
+        if (!bookmarks.has(msg.url)) break;
+        let target = page;
+        if (msg.newTab === true) {
+          if (tabs.size >= maxTabs) {
+            send({ type: 'error', message: '開けるタブは 8 個までです。' });
+            return;
+          }
+          target = await context.newPage();
+          const opened = [...tabs.values()].find((item) => item.page === target);
+          if (!opened) return;
+          opened.opener = undefined;
+          await opened.prepared;
+        }
+        await target.goto(msg.url, { waitUntil: 'commit' });
         break;
       }
       case 'back': {
@@ -399,4 +426,4 @@ async function runSession(ws, dpr, launch) {
   }
 }
 
-module.exports = { runSession };
+module.exports = { runSession, restoreUrl };
