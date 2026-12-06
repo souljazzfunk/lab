@@ -272,24 +272,42 @@ async function runSession(ws, dpr, launch, bookmarks) {
   }
 
   async function jumpScrollPanel(page, direction, jumpDocument) {
-    await page.evaluate(({ direction, jumpDocument }) => {
+    return page.evaluate(({ direction, jumpDocument }) => {
       const root = document.scrollingElement;
       if (jumpDocument && root) {
         const before = scrollY;
         window.scrollBy({ top: root.scrollHeight * direction, behavior: 'instant' });
-        if (scrollY !== before) return;
+        if (scrollY !== before) return false;
       }
       const visible = window.visualViewport;
       const x = visible ? visible.offsetLeft + visible.width / 2 : innerWidth / 2;
       const y = visible ? visible.offsetTop + visible.height / 2 : innerHeight / 2;
-      for (let panel = document.elementFromPoint(x, y); panel;
-        panel = panel.parentElement || panel.getRootNode().host) {
+      function hitTest(element, x, y) {
+        if (!element) return null;
+        const shadowHit = element.shadowRoot?.elementFromPoint(x, y);
+        if (shadowHit && shadowHit !== element) return hitTest(shadowHit, x, y);
+        if (element.localName !== 'iframe') return element;
+        const rect = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        const frameX = (x - rect.left) * element.offsetWidth / rect.width - element.clientLeft - parseFloat(style.paddingLeft);
+        const frameY = (y - rect.top) * element.offsetHeight / rect.height - element.clientTop - parseFloat(style.paddingTop);
+        const child = element.contentDocument;
+        if (!child) return element.contentWindow ? false : element;
+        const hit = hitTest(child.elementFromPoint(frameX, frameY), frameX, frameY);
+        return hit ?? element;
+      }
+      const hit = hitTest(document.elementFromPoint(x, y), x, y);
+      if (hit === false) return true;
+      for (let panel = hit; panel; panel = panel.assignedSlot || panel.parentElement ||
+        panel.getRootNode().host || panel.ownerDocument.defaultView.frameElement) {
         if (panel === root || panel.scrollHeight <= panel.clientHeight ||
-          !/^(auto|scroll|overlay)$/.test(getComputedStyle(panel).overflowY)) continue;
+          (panel !== panel.ownerDocument.scrollingElement &&
+            !/^(auto|scroll|overlay)$/.test(getComputedStyle(panel).overflowY))) continue;
         const before = panel.scrollTop;
         panel.scrollBy({ top: panel.scrollHeight * direction, behavior: 'instant' });
         if (panel.scrollTop !== before) break;
       }
+      return false;
     }, { direction, jumpDocument });
   }
 
@@ -458,7 +476,10 @@ async function runSession(ws, dpr, launch, bookmarks) {
         const remaining = layout ? await panViewport(page, layout, 0, dy) : dy;
         if (jump) {
           if (!layout || Math.abs(dy - remaining) < 1 || visible.documentHeight <= layout.clientHeight) {
-            await jumpScrollPanel(page, msg.direction, !layout);
+            if (await jumpScrollPanel(page, msg.direction, !layout)) {
+              await page.mouse.move(visible.width / 2, visible.height / 2);
+              await page.mouse.wheel(0, 10_000_000 * msg.direction);
+            }
           }
         } else if (remaining) {
           await page.mouse.move(visible.width / 2, visible.height / 2);

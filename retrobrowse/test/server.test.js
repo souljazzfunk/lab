@@ -210,6 +210,28 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
       motion.push(JSON.parse(url.searchParams.get('value')));
       return res.writeHead(204).end();
     }
+    if (url.pathname === '/embedded') {
+      const embedded = url.searchParams.get('mode');
+      res.setHeader('Content-Type', 'text/html');
+      return res.end(`<!doctype html><style>iframe { position: fixed; inset: 5%; width: 90%; height: 90%; border: 12px solid; }</style>
+        <script>addEventListener('message', ({ data }) => {
+          fetch('/motion?value=' + encodeURIComponent(JSON.stringify(data)));
+        });</script>
+        <iframe ${embedded === 'cross' ? 'sandbox="allow-scripts"' : ''} src="/frame?mode=${embedded}"></iframe>`);
+    }
+    if (url.pathname === '/frame') {
+      const embedded = url.searchParams.get('mode');
+      res.setHeader('Content-Type', 'text/html');
+      return res.end(`<!doctype html><div id="host"></div><script>
+        const shadow = document.getElementById('host').attachShadow({ mode: 'open' });
+        shadow.innerHTML = '<main style="position:fixed;inset:0;overflow:auto"><div style="height:5000px"></div></main>';
+        const panel = shadow.querySelector('main');
+        const report = () => parent.postMessage({ embedded: ${JSON.stringify(embedded)},
+          panel: panel.scrollTop, panelBottom: panel.scrollHeight - panel.clientHeight }, '*');
+        panel.addEventListener('scroll', report);
+        report();
+      </script>`);
+    }
     userAgent = req.headers['user-agent'];
     const rtl = url.pathname === '/rtl';
     const panelOnly = url.pathname === '/panel';
@@ -420,6 +442,14 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   await holdScroll(down, (event) => event.panelOnly && event.panel > 0 && event.panel === event.panelBottom,
     'held down jumps to the bottom of the full-screen panel');
   await holdScroll(up, (event) => event.panelOnly && event.panel === 0, 'held up jumps to the top of the full-screen panel');
+
+  for (const mode of ['same', 'cross']) {
+    await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port + '/embedded?mode=' + mode);
+    await page.locator('#address').press('Enter');
+    await until(() => motion.find((event) => event.embedded === mode && event.panel === 0), mode + '-origin frame load');
+    await holdScroll(down, (event) => event.embedded === mode && event.panel > 0 && event.panel === event.panelBottom,
+      'held down reaches the bottom of the ' + mode + '-origin frame panel');
+  }
 });
 
 test('automatically reconnects after server restart, restores both tabs, and redirects on authentication failure', async (t) => {
