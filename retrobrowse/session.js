@@ -25,12 +25,23 @@ function destination(value) {
   return url.href;
 }
 
+function restoreUrl(value) {
+  if (typeof value !== 'string' || value.length > 4096) return 'about:blank';
+  try {
+    const url = new URL(value);
+    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+  } catch {}
+  return 'about:blank';
+}
+
 async function runSession(ws, dpr, launch) {
   let browser, context, active, viewport, frame, stream, pendingResize = false;
   let state = '', tabState = '', nextTabId = 0, activation = 0, queue = Promise.resolve(), queued = 0, closed = false;
   let dialogId = 0, pendingDialog;
   const tabs = new Map();
   let recent = [];
+  const restoreEntries = [];
+  let restoring = false, restorationRequested = false;
   const send = (msg) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   };
@@ -42,11 +53,13 @@ async function runSession(ws, dpr, launch) {
   const disconnected = new Promise((resolve) => ws.once('close', resolve));
 
   function updateTabs() {
+    if (restoring) return;
     const next = JSON.stringify({
       type: 'tabs', active: active?.id,
-      tabs: [...tabs.values()].map(({ page, id, title }) => ({
-        id, title: title || ((!page.url() || page.url() === 'about:blank') ? '空白のページ' : page.url().slice(0, 200)),
-      })),
+      tabs: [...tabs.values()].map(({ page, id, title, restoredUrl }) => {
+        const url = restoredUrl || restoreUrl(page.url());
+        return { id, url, title: title || (url === 'about:blank' ? '空白のページ' : url.slice(0, 200)) };
+      }),
     });
     if (next !== tabState && ws.readyState === WebSocket.OPEN) {
       ws.send(next);
@@ -76,7 +89,7 @@ async function runSession(ws, dpr, launch) {
       if (!closed) send({ type: 'error', message: '開けるタブは 8 個までです。' });
       return;
     }
-    const tab = { id: ++nextTabId, page, title: '', opener: active, fresh: !active };
+    const tab = { id: ++nextTabId, page, title: '', opener: restoring ? undefined : active, fresh: !active };
     tabs.set(tab.id, tab);
     tab.prepared = context.newCDPSession(page).then(async (session) => {
       await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
@@ -91,6 +104,7 @@ async function runSession(ws, dpr, launch) {
       if (remoteFrame === page.mainFrame()) {
         tab.title = '';
         if (page.url() !== 'about:blank') tab.fresh = false;
+        tab.restoredUrl = undefined;
         updateTabs();
       }
     });
@@ -105,7 +119,41 @@ async function runSession(ws, dpr, launch) {
         else ws.close(1000);
       } else updateTabs();
     });
-    activate(tab);
+    if (!restoring) activate(tab);
+  }
+
+  async function restoreTabs(selected) {
+    if (restorationRequested) return;
+    restorationRequested = true;
+    if (active.fresh && tabs.size === 1 && restoreEntries.length) {
+      restoring = true;
+      try {
+        const restored = [active];
+        while (!closed && restored.length < restoreEntries.length) {
+          const page = await context.newPage();
+          restored.push([...tabs.values()].find((tab) => tab.page === page));
+        }
+        if (closed) return;
+        // Restored tabs have no opener; prefer them in the switcher's recent order.
+        recent = restored.slice();
+        const index = Number.isInteger(selected) && restored[selected] ? selected : 0;
+        activate(restored[index]);
+        await Promise.all(restored.map(async (tab, i) => {
+          const url = restoreEntries[i];
+          if (url === 'about:blank') return;
+          tab.restoredUrl = url;
+          tab.fresh = false;
+          await tab.prepared;
+          await tab.page.goto(url, { waitUntil: 'commit' }).catch(() => {});
+        }));
+      } finally {
+        restoring = false;
+        frame = null;
+        state = '';
+      }
+    }
+    updateTabs();
+    send({ type: 'restored' });
   }
 
   function relayDialog(tab, dialog) {
@@ -140,7 +188,7 @@ async function runSession(ws, dpr, launch) {
 
   // Page-script-free focus detection also handles cross-origin frames.
   async function reportState(tab) {
-    if (tab !== active || closed) return;
+    if (tab !== active || closed || restoring) return;
     const selected = activation;
     const { page } = tab;
     const url = page.url();
@@ -157,7 +205,7 @@ async function runSession(ws, dpr, launch) {
         ));
       }).catch(() => false))),
     ]);
-    if (activation !== selected || page.url() !== url || closed) return;
+    if (activation !== selected || page.url() !== url || closed || restoring) return;
     tab.title = title.slice(0, 200);
     updateTabs();
     const next = JSON.stringify({
@@ -172,14 +220,14 @@ async function runSession(ws, dpr, launch) {
 
   async function capture() {
     while (!closed) {
-      if (!pendingResize && ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 256 * 1024) {
+      if (!restoring && !pendingResize && ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 256 * 1024) {
         const tab = active;
         const selected = activation;
         await tab.prepared;
         const size = viewport;
         const jpeg = activation === selected && !closed &&
           await tab.page.screenshot({ type: 'jpeg', quality: 62, timeout: 3000 }).catch(() => null);
-        if (jpeg && !closed && activation === selected && size === viewport && !pendingResize && (!frame || !jpeg.equals(frame))) {
+        if (jpeg && !closed && !restoring && activation === selected && size === viewport && !pendingResize && (!frame || !jpeg.equals(frame))) {
           frame = jpeg;
           if (ws.readyState === WebSocket.OPEN) ws.send(jpeg);
         }
@@ -190,6 +238,7 @@ async function runSession(ws, dpr, launch) {
   }
 
   async function dispatch(msg) {
+    if (msg.type === 'restore') return restoreTabs(msg.active);
     if (msg.type === 'tab-switch' || msg.type === 'tab-close') {
       const target = tabs.get(msg.id);
       if (!target) return;
@@ -303,6 +352,11 @@ async function runSession(ws, dpr, launch) {
       if (!msg || typeof msg.type !== 'string') return;
       // A native dialog can block the page operation at the front of the queue.
       if (msg.type === 'dialog-answer') return answerDialog(msg);
+      if (msg.type === 'ping') return send({ type: 'pong' });
+      if (msg.type === 'restore-tab') {
+        if (!restorationRequested && restoreEntries.length < maxTabs) restoreEntries.push(restoreUrl(msg.url));
+        return;
+      }
       const acknowledgedInput = msg.ack === true && (msg.type === 'text' || msg.type === 'key');
       // Keep a slot available for the client's single acknowledged input.
       if (queued >= (acknowledgedInput ? 49 : 48)) return;

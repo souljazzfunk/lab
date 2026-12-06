@@ -1,6 +1,6 @@
 const http = require('node:http');
-const { randomBytes, createHash, timingSafeEqual } = require('node:crypto');
-const { readFileSync } = require('node:fs');
+const { randomBytes, createHash, createHmac, timingSafeEqual } = require('node:crypto');
+const { readFileSync, mkdirSync, writeFileSync, linkSync, unlinkSync } = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const { WebSocket, WebSocketServer } = require('ws');
@@ -8,6 +8,7 @@ const { runSession } = require('./session');
 
 const loopback = new Set(['127.0.0.1', '[::1]', '::1', 'localhost']);
 const authCookie = 'retrobrowse_session';
+const loginLifetime = 365 * 24 * 60 * 60;
 const digest = (value) => createHash('sha256').update(value).digest();
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -36,8 +37,32 @@ function sameOrigin(req, source = req.headers.origin) {
   }
 }
 
+function signingKey(dataDir, password) {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const filename = path.join(dataDir, 'login.key');
+  let secret;
+  try {
+    secret = readFileSync(filename);
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    const temporary = filename + '.' + randomBytes(8).toString('hex');
+    writeFileSync(temporary, randomBytes(32), { mode: 0o600, flag: 'wx' });
+    try {
+      linkSync(temporary, filename);
+    } catch (linkError) {
+      if (linkError.code !== 'EEXIST') throw linkError;
+    } finally {
+      unlinkSync(temporary);
+    }
+    secret = readFileSync(filename);
+  }
+  if (secret.length !== 32) throw new Error('Invalid RetroBrowse login key in ' + dataDir);
+  return createHmac('sha256', secret).update(password).digest();
+}
+
 function startServer({
   host = '127.0.0.1', port = 8080, password = '', secureCookie = false,
+  dataDir = path.join(__dirname, '.retrobrowse-data'),
   maxSessions = 2, dpr = 1, executablePath,
 } = {}) {
   if (!loopback.has(host) && !password) {
@@ -47,12 +72,27 @@ function startServer({
     throw new Error('RETROBROWSE_MAX_SESSIONS must be a positive integer');
   }
   if (![1, 2].includes(dpr)) throw new Error('RETROBROWSE_DPR must be 1 or 2');
-  const token = randomBytes(32).toString('hex');
+  const key = password ? signingKey(dataDir, password) : null;
+  const signature = (expires) => createHmac('sha256', key).update(expires).digest();
+  const nowSeconds = () => Math.floor(Date.now() / 1000);
   const passwordHash = digest(password);
   const loginFailures = new Map();
-  const authorized = (req) => !password || (req.headers.cookie || '').split(';').some(
-    (part) => part.trim() === authCookie + '=' + token,
-  );
+  const authorized = (req) => !key || (req.headers.cookie || '').split(';').some((part) => {
+    const prefix = authCookie + '=';
+    const cookie = part.trim();
+    if (!cookie.startsWith(prefix)) return false;
+    const match = /^(\d{1,12})\.([a-f0-9]{64})$/.exec(cookie.slice(prefix.length));
+    return match && Number(match[1]) > nowSeconds() &&
+      timingSafeEqual(signature(match[1]), Buffer.from(match[2], 'hex'));
+  });
+  const renew = (res) => {
+    if (!key) return;
+    const expires = String(nowSeconds() + loginLifetime);
+    const token = expires + '.' + signature(expires).toString('hex');
+    res.setHeader('Set-Cookie', authCookie + '=' + token +
+      '; Max-Age=' + loginLifetime + '; Path=/; HttpOnly; SameSite=Strict' +
+      (secureCookie ? '; Secure' : ''));
+  };
   const validHost = (req) => {
     const url = httpHost(req);
     return url && (password || loopback.has(url.hostname));
@@ -102,19 +142,26 @@ function startServer({
         return finish(303);
       }
       loginFailures.delete(ip);
-      res.setHeader('Set-Cookie', authCookie + '=' + token + '; Path=/; HttpOnly; SameSite=Strict' +
-        (secureCookie ? '; Secure' : ''));
+      renew(res);
       res.setHeader('Location', '/');
       return finish(303);
     }
     if (req.method !== 'GET') return finish(405);
     const pathname = req.url.split('?')[0];
+    if (pathname === '/session-status') {
+      if (!authorized(req)) return finish(401);
+      renew(res);
+      return finish(204);
+    }
     if (pathname === '/login') {
       return renderLogin(200, req.url === '/login?error=1' ? 'パスワードが違います。もう一度入力してください。' : '');
     }
-    if (pathname === '/' && !authorized(req)) {
-      res.setHeader('Location', '/login');
-      return finish(303);
+    if (pathname === '/') {
+      if (!authorized(req)) {
+        res.setHeader('Location', '/login');
+        return finish(303);
+      }
+      renew(res);
     }
     const asset = assets.get(pathname);
     if (!asset) return finish(404);
@@ -125,8 +172,12 @@ function startServer({
   const wsServer = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });
   const sessions = new Set();
   server.on('upgrade', (req, socket, head) => {
-    if (req.url !== '/session' || !validHost(req) || !sameOrigin(req) || !authorized(req)) {
+    if (req.url !== '/session' || !validHost(req) || !sameOrigin(req)) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    if (!authorized(req)) {
+      socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
       return;
     }
     wsServer.handleUpgrade(req, socket, head, (ws) => {
@@ -165,6 +216,7 @@ if (require.main === module) {
     host: process.env.RETROBROWSE_HOST || '127.0.0.1',
     port: Number(process.env.PORT || 8080),
     password: process.env.RETROBROWSE_PASSWORD,
+    dataDir: process.env.RETROBROWSE_DATA_DIR || undefined,
     secureCookie: process.env.RETROBROWSE_SECURE_COOKIE === '1',
     maxSessions: Number(process.env.RETROBROWSE_MAX_SESSIONS || 2),
     dpr: Number(process.env.RETROBROWSE_DPR || 1),

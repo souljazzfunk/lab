@@ -1,5 +1,8 @@
 const assert = require('node:assert/strict');
+const { mkdtemp, rm } = require('node:fs/promises');
 const http = require('node:http');
+const { homedir } = require('node:os');
+const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const test = require('node:test');
 const { chromium } = require('playwright');
@@ -40,7 +43,7 @@ test('requires a password on all interfaces and rejects unauthenticated or cross
     ws.on('error', reject);
     ws.on('open', () => { ws.terminate(); reject(new Error('Unexpected connection')); });
   });
-  await assert.rejects(connect({ origin }), /403/);
+  await assert.rejects(connect({ origin }), /401/);
   const page = await fetch(origin, { redirect: 'manual' });
   assert.equal(page.headers.get('location'), '/login');
   const login = await fetch(origin + '/login', {
@@ -74,6 +77,40 @@ test('applies a login cooldown to the peer IP even if forwarded addresses change
   assert.ok(Number(res.headers.get('retry-after')) > 0);
   assert.equal(res.headers.get('set-cookie'), null);
   assert.match(await res.text(), /role="alert">ログインの試行回数が多すぎます/);
+});
+
+test('renews a signed login cookie after restart and rejects it after a password change', async (t) => {
+  const dataDir = await mkdtemp(path.join(homedir(), '.retrobrowse-test-'));
+  let app;
+  t.after(async () => {
+    await app?.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const start = async (password, port = 0) => {
+    app = await startServer({ port, password, dataDir, secureCookie: true });
+    return 'http://127.0.0.1:' + app.server.address().port;
+  };
+  const origin = await start('test password');
+  const port = app.server.address().port;
+  const login = await fetch(origin + '/login', {
+    method: 'POST', redirect: 'manual', headers: { origin },
+    body: new URLSearchParams({ password: 'test password' }),
+  });
+  assert.equal(login.status, 303);
+  const cookieHeader = login.headers.get('set-cookie');
+  assert.match(cookieHeader, /Max-Age=31536000; Path=\/; HttpOnly; SameSite=Strict; Secure/);
+  const status = (cookie) => fetch(origin + '/session-status', { headers: { cookie } });
+  const cookie = cookieHeader.split(';')[0];
+  await app.close();
+  await start('test password', port);
+  const authorized = await status(cookie);
+  assert.equal(authorized.status, 204);
+  assert.match(authorized.headers.get('set-cookie'), /Max-Age=31536000/);
+  await app.close();
+  await start('new password', port);
+  const rejected = await status(cookie);
+  assert.equal(rejected.status, 401);
+  assert.equal(rejected.headers.get('set-cookie'), null);
 });
 
 test('resizes JPEGs and forwards navigation, taps, long press, scrolling and text over WebSocket', async (t) => {
@@ -235,6 +272,66 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
     const canvas = document.querySelector('canvas');
     return canvas.width === 768 && canvas.height === document.getElementById('screen').clientHeight;
   });
+});
+
+test('automatically reconnects after server restart, restores both tabs, and redirects on authentication failure', async (t) => {
+  const dataDir = await mkdtemp(path.join(homedir(), '.retrobrowse-test-'));
+  const fixture = http.createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html');
+    res.end(req.url === '/second'
+      ? '<title>Second tab</title><style>body { background: #008000; }</style>'
+      : '<title>First tab</title><style>body { background: #ff0000; }</style>' +
+        '<a href="/second" target="_blank">Second tab</a>');
+  });
+  await new Promise((resolve) => fixture.listen(0, '127.0.0.1', resolve));
+  let app, viewer;
+  t.after(async () => {
+    await viewer?.close();
+    await app?.close();
+    await new Promise((resolve) => fixture.close(resolve));
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  app = await startServer({ port: 0, password: 'test password', dataDir, executablePath });
+  const port = app.server.address().port;
+  const target = 'http://127.0.0.1:' + fixture.address().port;
+  viewer = await chromium.launch({ executablePath, chromiumSandbox: true });
+  const page = await viewer.newPage({ viewport: { width: 1024, height: 768 }, userAgent: ios12, hasTouch: true });
+  await page.goto('http://127.0.0.1:' + port);
+  await page.getByLabel('サーバーのパスワード').fill('test password');
+  await page.getByRole('button', { name: '接続', exact: true }).click();
+  await page.getByText('接続済み', { exact: true }).waitFor();
+  const address = page.locator('#address');
+  await address.fill(target);
+  await address.press('Enter');
+  await page.waitForFunction(() => document.querySelector('#address').value.endsWith('/'));
+  await page.waitForFunction(() => {
+    const pixel = document.querySelector('canvas').getContext('2d').getImageData(100, 100, 1, 1).data;
+    return pixel[0] > 200 && pixel[1] < 30 && pixel[2] < 30;
+  });
+  await page.locator('canvas').tap({ position: { x: 36, y: 17 } });
+  const tabs = page.getByRole('button', { name: 'タブ 2', exact: true });
+  await tabs.waitFor();
+  await page.waitForFunction((url) => document.querySelector('#address').value === url, target + '/second');
+  await page.evaluate(() => { window.restartMarker = true; });
+
+  await app.close();
+  await page.getByText('再接続中…', { exact: true }).waitFor();
+  app = await startServer({ port, password: 'test password', dataDir, executablePath });
+  await page.getByText('接続済み', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.restartMarker), true, 'must not reload the viewer');
+  await page.waitForFunction((url) => document.querySelector('#address').value === url, target + '/second');
+  await page.waitForFunction(() => {
+    const pixel = document.querySelector('canvas').getContext('2d').getImageData(100, 100, 1, 1).data;
+    return pixel[0] < 30 && pixel[1] > 100 && pixel[2] < 30;
+  });
+  await tabs.click();
+  await page.getByRole('button', { name: target + '/', exact: true }).click();
+  await page.waitForFunction((url) => document.querySelector('#address').value === url, target + '/');
+
+  await app.close();
+  app = await startServer({ port, password: 'new password', dataDir, executablePath });
+  await page.getByLabel('サーバーのパスワード').waitFor();
+  assert.equal(new URL(page.url()).pathname, '/login');
 });
 
 test('relays native dialogs to the viewer and returns accept, cancel and prompt text to the remote site', async (t) => {

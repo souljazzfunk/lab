@@ -14,6 +14,9 @@
   var tabList = document.getElementById('tab-list');
   var activeTab;
   var socket, ready, dpr, frameWidth, frameHeight, pendingFrame, decoding, generation = 0;
+  var request, retryTimer, connectTimer, pingTimer, retryDelay = 500, authRequired = false;
+  var restoring, latestTabs, latestState, savedTabs;
+  var storageKey = 'retrobrowse.tabs';
   var resizeTimer, gesture, pressTimer, composing = false, editable = false, lastTouch = 0;
   var inputQueue = [], inputInFlight = false;
   var caretMarker = '\u200b';
@@ -26,6 +29,14 @@
     35: 'End', 36: 'Home', 37: 'ArrowLeft', 38: 'ArrowUp', 39: 'ArrowRight', 40: 'ArrowDown',
     46: 'Delete'
   };
+
+  try {
+    var saved = JSON.parse(window.localStorage.getItem(storageKey));
+    if (saved && Array.isArray(saved.urls) && saved.urls.length && saved.urls.length <= 8 &&
+        saved.urls.every(function (url) { return typeof url === 'string' && url.length <= 4096; })) {
+      savedTabs = saved;
+    }
+  } catch (error) {}
 
   function send(type, data) {
     if (!ready || socket.readyState !== 1) return;
@@ -44,7 +55,7 @@
   }
 
   function queueInput(type, data) {
-    if (!ready) return;
+    if (!ready || restoring) return;
     data = data || {};
     if (type !== 'tab-switch' && type !== 'tab-close') data.tab = activeTab;
     inputQueue.push({ type: type, data: data });
@@ -118,6 +129,19 @@
     tabsButton.setAttribute('aria-expanded', String(open));
   }
 
+  function saveTabs(message) {
+    if (!message || !message.tabs.length) return;
+    var selected = 0;
+    var urls = message.tabs.map(function (tab, index) {
+      if (tab.id === message.active) selected = index;
+      return tab.url;
+    });
+    savedTabs = { urls: urls, active: selected };
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(savedTabs));
+    } catch (error) {}
+  }
+
   function applyTabs(message) {
     if (activeTab !== message.active) {
       activeTab = message.active;
@@ -131,9 +155,9 @@
       if (document.activeElement === typing) typing.blur();
       editable = false;
       keyboard.setAttribute('aria-pressed', 'false');
-      if (ready) status.textContent = '接続済み';
+      if (ready && !restoring) status.textContent = '接続済み';
     }
-    tabsButton.disabled = !message.tabs.length;
+    tabsButton.disabled = restoring || !message.tabs.length;
     tabsButton.textContent = 'タブ ' + message.tabs.length;
     tabList.textContent = '';
     message.tabs.forEach(function (tab) {
@@ -188,9 +212,46 @@
     image.src = url;
   }
 
+  function retry(message) {
+    ready = false;
+    reconnect.hidden = false;
+    tabsButton.disabled = true;
+    showTabs(false);
+    status.textContent = '再接続中…' + (message ? ' ' + message : '');
+    retryTimer = setTimeout(connect, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, 10000);
+  }
+
+  function disconnect(channel, message) {
+    if (channel !== socket) return;
+    socket = null;
+    clearTimeout(connectTimer);
+    clearTimeout(pingTimer);
+    pingTimer = null;
+    stopGesture();
+    if (channel.readyState < 2) channel.close();
+    retry(message);
+  }
+
+  function resume() {
+    if (authRequired || document.hidden) return;
+    if (!socket && !request) connect();
+    else if (ready && socket && socket.readyState === 1) {
+      var channel = socket;
+      clearTimeout(pingTimer);
+      pingTimer = setTimeout(function () { disconnect(channel); }, 5000);
+      send('ping');
+    }
+  }
+
   function connect() {
+    if (socket || request || authRequired) return;
+    clearTimeout(retryTimer);
     generation++;
     ready = false;
+    restoring = true;
+    latestTabs = null;
+    latestState = null;
     inputQueue = [];
     inputInFlight = false;
     activeTab = undefined;
@@ -202,17 +263,38 @@
     pendingFrame = null;
     frameWidth = 0;
     context.clearRect(0, 0, canvas.width, canvas.height);
-    welcome.hidden = false;
+    welcome.hidden = true;
     keyboard.setAttribute('aria-pressed', 'false');
     reconnect.hidden = true;
-    status.textContent = '接続中…';
+    status.textContent = retryDelay === 500 ? '接続中…' : '再接続中…';
+    var check = request = new XMLHttpRequest();
+    check.open('GET', '/session-status', true);
+    check.timeout = 5000;
+    check.onloadend = function () {
+      request = null;
+      if (check.status === 401) {
+        authRequired = true;
+        location.replace('/login');
+      } else if (check.status === 204) {
+        openSession();
+      } else {
+        retry();
+      }
+    };
+    check.send();
+  }
+
+  function openSession() {
     var channel = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/session');
+    var restore = savedTabs;
     var lastError = '';
     socket = channel;
+    connectTimer = setTimeout(function () { disconnect(channel, lastError); }, 30000);
     channel.binaryType = 'blob';
     channel.onmessage = function (event) {
       if (channel !== socket) return;
       if (typeof event.data !== 'string') {
+        if (restoring && restore) return;
         pendingFrame = event.data;
         draw();
         return;
@@ -222,11 +304,28 @@
         dpr = msg.dpr || 1;
         ready = true;
         resize();
+        if (restore) restore.urls.forEach(function (url) { send('restore-tab', { url: url }); });
+        send('restore', { active: restore ? restore.active : 0 });
+      } else if (msg.type === 'restored') {
+        clearTimeout(connectTimer);
+        restoring = false;
+        retryDelay = 500;
+        if (latestTabs) {
+          applyTabs(latestTabs);
+          saveTabs(latestTabs);
+        }
         status.textContent = '接続済み';
+        if (latestState && latestState.tab === activeTab) applyState(latestState);
       } else if (msg.type === 'tabs') {
+        latestTabs = msg;
         applyTabs(msg);
+        if (!restoring) saveTabs(msg);
       } else if (msg.type === 'state') {
-        if (msg.tab === activeTab) applyState(msg);
+        latestState = msg;
+        if (!restoring && msg.tab === activeTab) applyState(msg);
+      } else if (msg.type === 'pong') {
+        clearTimeout(pingTimer);
+        pingTimer = null;
       } else if (msg.type === 'input-ack') {
         inputInFlight = false;
         flushInput();
@@ -237,14 +336,7 @@
         status.textContent = lastError;
       }
     };
-    channel.onclose = function () {
-      if (channel !== socket) return;
-      ready = false;
-      tabsButton.disabled = true;
-      showTabs(false);
-      status.textContent = lastError || '接続が切れました。ログインが必要な場合はページを開き直してください。';
-      reconnect.hidden = false;
-    };
+    channel.onerror = channel.onclose = function () { disconnect(channel, lastError); };
   }
 
   function point(event) {
@@ -369,5 +461,8 @@
   reconnect.addEventListener('click', connect);
   window.addEventListener('resize', scheduleResize);
   window.addEventListener('orientationchange', scheduleResize);
+  window.addEventListener('pageshow', resume);
+  window.addEventListener('online', resume);
+  document.addEventListener('visibilitychange', resume);
   connect();
 }());

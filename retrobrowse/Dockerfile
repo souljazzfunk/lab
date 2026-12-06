@@ -12,7 +12,9 @@ RUN npm ci --omit=dev \
 COPY server.js session.js ./
 COPY public/ public/
 
+RUN mkdir -m 700 /data && chown node:node /data
 USER node
 ENV RETROBROWSE_HOST=0.0.0.0
+ENV RETROBROWSE_DATA_DIR=/data
 EXPOSE 8080
 CMD ["node", "server.js"]
