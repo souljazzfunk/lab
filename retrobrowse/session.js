@@ -148,10 +148,13 @@ async function runSession(ws, dpr, launch) {
     page.on('close', () => { if (!closed) ws.close(1011); });
     if (closed) return;
     ws.on('message', (data, binary) => {
-      if (binary || queued >= 48) return;
+      if (binary) return;
       let msg;
       try { msg = JSON.parse(data); } catch { return; }
       if (!msg || typeof msg.type !== 'string') return;
+      const acknowledgedInput = msg.ack === true && (msg.type === 'text' || msg.type === 'key');
+      // Keep a slot available for the client's single acknowledged input.
+      if (queued >= (acknowledgedInput ? 49 : 48)) return;
       queued++;
       queue = queue.then(async () => {
         if (closed) return;
@@ -160,7 +163,10 @@ async function runSession(ws, dpr, launch) {
         } catch {
           send({ type: 'error', message: '操作を完了できませんでした。URL を確認するか、もう一度お試しください。' });
         }
-      }).finally(() => { queued--; });
+      }).finally(() => {
+        queued--;
+        if (acknowledgedInput) send({ type: 'input-ack' });
+      });
     });
     // The initial resize from the client starts the stream at the right orientation.
     ws.once('message', () => {

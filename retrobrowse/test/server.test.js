@@ -153,11 +153,19 @@ test('resizes JPEGs and forwards navigation, taps, long press, scrolling and tex
 });
 
 test('iPad-sized client logs in, draws the frame and sends canvas and keyboard input', async (t) => {
+  const pasteBlock = '"'.repeat(4095) + '😀' + 'x';
   const fixture = http.createServer((req, res) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.end(`<!doctype html><style>body { background: #008000; }
       input { position: absolute; top: 50px; left: 50px; }</style>
-      <input oninput="document.body.style.background = this.value === 'テスト' ? '#0000ff' : '#ff0000'">`);
+      <input><script>
+        const expected = 'テスト' + ${JSON.stringify(pasteBlock)}.repeat(50).slice(0, -1);
+        const field = document.querySelector('input');
+        field.addEventListener('input', () => {
+          document.body.style.background = field.value === 'テスト' ? '#0000ff' :
+            (field.value === expected ? '#ffff00' : '#ff0000');
+        });
+      </script>`);
   });
   await new Promise((resolve) => fixture.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve) => fixture.close(resolve)));
@@ -188,6 +196,12 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   await page.waitForFunction(() => {
     const pixel = document.querySelector('canvas').getContext('2d').getImageData(10, 10, 1, 1).data;
     return pixel[2] > 200 && pixel[0] < 30 && pixel[1] < 30;
+  });
+  await page.keyboard.insertText(pasteBlock.repeat(50));
+  await page.keyboard.press('Backspace');
+  await page.waitForFunction(() => {
+    const pixel = document.querySelector('canvas').getContext('2d').getImageData(10, 10, 1, 1).data;
+    return pixel[0] > 200 && pixel[1] > 200 && pixel[2] < 30;
   });
   await page.setViewportSize({ width: 768, height: 1024 });
   await page.waitForFunction(() => {

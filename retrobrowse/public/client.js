@@ -12,6 +12,7 @@
   var status = document.getElementById('status');
   var socket, ready, dpr, frameWidth, frameHeight, pendingFrame, decoding, generation = 0;
   var resizeTimer, gesture, pressTimer, composing = false, editable = false, lastTouch = 0;
+  var inputQueue = [], inputInFlight = false;
   var caretMarker = '\u200b';
   var keys = [
     'Enter', 'Backspace', 'Delete', 'Tab', 'Escape', 'ArrowLeft', 'ArrowRight',
@@ -28,6 +29,21 @@
     data = data || {};
     data.type = type;
     socket.send(JSON.stringify(data));
+  }
+
+  function flushInput() {
+    while (ready && !inputInFlight && inputQueue.length) {
+      var input = inputQueue.shift();
+      inputInFlight = input.type === 'text' || input.type === 'key';
+      if (inputInFlight) input.data.ack = true;
+      send(input.type, input.data);
+    }
+  }
+
+  function queueInput(type, data) {
+    if (!ready) return;
+    inputQueue.push({ type: type, data: data });
+    flushInput();
   }
 
   function resize() {
@@ -93,6 +109,8 @@
   function connect() {
     generation++;
     ready = false;
+    inputQueue = [];
+    inputInFlight = false;
     editable = false;
     pendingFrame = null;
     frameWidth = 0;
@@ -121,6 +139,9 @@
       } else if (msg.type === 'state') {
         if (msg.url !== 'about:blank') welcome.hidden = true;
         applyState(msg);
+      } else if (msg.type === 'input-ack') {
+        inputInFlight = false;
+        flushInput();
       } else if (msg.type === 'error') {
         lastError = msg.message;
         status.textContent = lastError;
@@ -156,7 +177,7 @@
     var pos = point(event.touches[0]);
     gesture = { start: pos, last: pos, dragged: false };
     pressTimer = setTimeout(function () {
-      send('longpress', pos);
+      queueInput('longpress', pos);
       gesture.pressed = true;
     }, 550);
   }, { passive: false });
@@ -176,17 +197,17 @@
   canvas.addEventListener('touchend', function (event) {
     event.preventDefault();
     lastTouch = Date.now();
-    if (gesture && !gesture.dragged && !gesture.pressed) send('tap', gesture.start);
+    if (gesture && !gesture.dragged && !gesture.pressed) queueInput('tap', gesture.start);
     stopGesture();
   }, { passive: false });
   canvas.addEventListener('touchcancel', stopGesture);
   canvas.addEventListener('mousedown', function (event) { event.preventDefault(); });
   canvas.addEventListener('click', function (event) {
-    if (frameWidth && Date.now() - lastTouch > 500) send('tap', point(event));
+    if (frameWidth && Date.now() - lastTouch > 500) queueInput('tap', point(event));
   });
   canvas.addEventListener('contextmenu', function (event) {
     event.preventDefault();
-    if (frameWidth && Date.now() - lastTouch > 500) send('longpress', point(event));
+    if (frameWidth && Date.now() - lastTouch > 500) queueInput('longpress', point(event));
   });
   canvas.addEventListener('wheel', function (event) {
     event.preventDefault();
@@ -200,10 +221,17 @@
 
   function forwardText() {
     // An empty field no longer contains the marker: the soft keyboard deleted it.
-    if (typing.value === '') send('key', { value: 'Backspace' });
+    if (typing.value === '') queueInput('key', { value: 'Backspace' });
     else {
       var value = typing.value.replace(caretMarker, '');
-      if (value) send('text', { value: value });
+      for (var start = 0; start < value.length;) {
+        // 4096 UTF-16 units fit the server limits even with JSON escaping.
+        var end = Math.min(start + 4096, value.length);
+        var last = value.charCodeAt(end - 1);
+        if (end < value.length && last >= 0xd800 && last <= 0xdbff) end--;
+        queueInput('text', { value: value.slice(start, end) });
+        start = end;
+      }
     }
     resetTyping();
   }
@@ -221,7 +249,7 @@
     var key = event.key || legacyKeys[event.keyCode];
     if (keys.indexOf(key) < 0) return;
     event.preventDefault();
-    send('key', { value: key });
+    queueInput('key', { value: key });
   }
   typing.addEventListener('keydown', forwardKey);
   document.addEventListener('keydown', function (event) {
@@ -234,11 +262,11 @@
   });
   document.getElementById('navigation').addEventListener('submit', function (event) {
     event.preventDefault();
-    send('navigate', { value: address.value });
+    queueInput('navigate', { value: address.value });
     address.blur();
   });
   ['back', 'forward', 'reload'].forEach(function (action) {
-    document.getElementById(action).addEventListener('click', function () { send(action); });
+    document.getElementById(action).addEventListener('click', function () { queueInput(action); });
   });
   reconnect.addEventListener('click', connect);
   window.addEventListener('resize', scheduleResize);
