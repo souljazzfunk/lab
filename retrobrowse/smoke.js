@@ -2,15 +2,18 @@ const { chromium } = require('playwright');
 const { startServer } = require('./server');
 
 async function main() {
-  const [url, screenshot] = process.argv.slice(2);
-  if (!url || !screenshot) throw new Error('Usage: node smoke.js <url> <screenshot-path>');
+  const [url, screenshot, orientation = 'landscape'] = process.argv.slice(2);
+  if (!url || !screenshot || !['landscape', 'portrait'].includes(orientation)) {
+    throw new Error('Usage: node smoke.js <url> <screenshot-path> [landscape|portrait]');
+  }
+  const viewport = orientation === 'portrait' ? { width: 768, height: 1024 } : { width: 1024, height: 768 };
   const executablePath = process.env.RETROBROWSE_CHROMIUM || undefined;
   const app = await startServer({ port: 0, executablePath });
   let viewer;
   try {
     viewer = await chromium.launch({ executablePath, chromiumSandbox: true });
     const page = await viewer.newPage({
-      viewport: { width: 1024, height: 768 },
+      viewport,
       hasTouch: true,
       userAgent: 'Mozilla/5.0 (iPad; CPU OS 12_5_7 like Mac OS X) AppleWebKit/605.1.15 ' +
         '(KHTML, like Gecko) Version/12.1.2 Mobile/15E148 Safari/604.1',
@@ -29,7 +32,7 @@ async function main() {
       return false;
     });
     await page.screenshot({ path: screenshot });
-    console.log('Saved 1024×768 visual smoke screenshot: ' + screenshot);
+    console.log('Saved ' + viewport.width + '×' + viewport.height + ' visual smoke screenshot: ' + screenshot);
   } finally {
     if (viewer) await viewer.close();
     await app.close();

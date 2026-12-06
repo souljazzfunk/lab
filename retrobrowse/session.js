@@ -78,6 +78,10 @@ async function runSession(ws, dpr, launch) {
     }
     const tab = { id: ++nextTabId, page, title: '', opener: active };
     tabs.set(tab.id, tab);
+    tab.prepared = context.newCDPSession(page).then(async (session) => {
+      await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+      return session;
+    }).catch(() => null);
     page.opener().then((opener) => {
       if (opener) tab.opener = [...tabs.values()].find((item) => item.page === opener) || tab.opener;
     }).catch(() => {});
@@ -274,13 +278,13 @@ async function runSession(ws, dpr, launch) {
     if (closed) return;
     browser.once('disconnected', () => ws.close(1011));
     viewport = { width: 1024, height: 768 };
-    const chromeVersion = browser.version();
     context = await browser.newContext({
       viewport,
       deviceScaleFactor: dpr,
+      isMobile: false,
       hasTouch: true,
-      userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel Tablet) AppleWebKit/537.36 ' +
-        '(KHTML, like Gecko) Chrome/' + chromeVersion + ' Safari/537.36',
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 ' +
+        '(KHTML, like Gecko) Version/18.6 Safari/605.1.15',
       acceptDownloads: false,
     });
     context.on('page', adopt);

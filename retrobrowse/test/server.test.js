@@ -155,11 +155,25 @@ test('resizes JPEGs and forwards navigation, taps, long press, scrolling and tex
 
 test('iPad-sized client logs in, draws the frame and sends canvas and keyboard input', async (t) => {
   const pasteBlock = '"'.repeat(4095) + '😀' + 'x';
+  const layouts = [];
+  let userAgent;
   const fixture = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/layout') {
+      layouts.push(JSON.parse(url.searchParams.get('value')));
+      return res.writeHead(204).end();
+    }
+    userAgent = req.headers['user-agent'];
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.end(`<!doctype html><style>body { background: #008000; }
       input { position: absolute; top: 50px; left: 50px; }</style>
       <input><script>
+        const reportLayout = () => fetch('/layout?value=' + encodeURIComponent(JSON.stringify({
+          width: innerWidth, screenWidth: screen.width, dpr: devicePixelRatio,
+          touchPoints: navigator.maxTouchPoints
+        })));
+        reportLayout();
+        window.addEventListener('resize', reportLayout);
         const expected = 'テスト' + ${JSON.stringify(pasteBlock)}.repeat(50).slice(0, -1);
         const field = document.querySelector('input');
         field.addEventListener('input', () => {
@@ -188,6 +202,9 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port);
   await page.locator('#address').press('Enter');
   await welcome.waitFor({ state: 'hidden' });
+  await until(() => layouts.find((layout) => layout.width === 1024), 'landscape CSS viewport');
+  assert.match(userAgent, /Macintosh.*Version\/\d+\.\d+ Safari\//);
+  assert.deepEqual(layouts[0], { width: 1024, screenWidth: 1024, dpr: 1, touchPoints: 5 });
   await page.waitForFunction(() => document.querySelector('canvas').getContext('2d').getImageData(10, 10, 1, 1).data[1] > 100 &&
     document.querySelector('canvas').getContext('2d').getImageData(10, 10, 1, 1).data[2] < 30);
   await page.locator('canvas').tap({ position: { x: 80, y: 60 } });
@@ -212,6 +229,8 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
     return pixel[0] > 200 && pixel[1] > 200 && pixel[2] < 30;
   });
   await page.setViewportSize({ width: 768, height: 1024 });
+  const portrait = await until(() => layouts.find((layout) => layout.width === 768), 'portrait CSS viewport');
+  assert.deepEqual(portrait, { width: 768, screenWidth: 768, dpr: 1, touchPoints: 5 });
   await page.waitForFunction(() => {
     const canvas = document.querySelector('canvas');
     return canvas.width === 768 && canvas.height === document.getElementById('screen').clientHeight;

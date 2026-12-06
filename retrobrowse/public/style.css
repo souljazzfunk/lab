@@ -17,7 +17,7 @@ header {
   position: relative;
   z-index: 1;
   background: #172333;
-  padding: 6px 8px 4px;
+  padding: 4px 8px 3px;
   flex: none;
 }
 
@@ -45,8 +45,8 @@ input { flex: 1; min-width: 0; background: #101822; }
 input::placeholder { color: #afbed1; }
 
 .connection {
-  min-height: 21px;
-  margin: 3px 1px 0;
+  min-height: 16px;
+  margin: 2px 1px 0;
   font-size: 13px;
   color: #bfd1e8;
 }
