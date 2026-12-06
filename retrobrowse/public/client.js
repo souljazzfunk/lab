@@ -31,7 +31,7 @@
   };
 
   try {
-    var saved = JSON.parse(window.localStorage.getItem(storageKey));
+    var saved = JSON.parse(window.sessionStorage.getItem(storageKey));
     if (saved && Array.isArray(saved.urls) && saved.urls.length && saved.urls.length <= 8 &&
         saved.urls.every(function (url) { return typeof url === 'string' && url.length <= 4096; })) {
       savedTabs = saved;
@@ -138,7 +138,7 @@
     });
     savedTabs = { urls: urls, active: selected };
     try {
-      window.localStorage.setItem(storageKey, JSON.stringify(savedTabs));
+      window.sessionStorage.setItem(storageKey, JSON.stringify(savedTabs));
     } catch (error) {}
   }
 

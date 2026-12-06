@@ -300,7 +300,8 @@ test('automatically reconnects after server restart, restores both tabs, and red
   const port = app.server.address().port;
   const target = 'http://127.0.0.1:' + fixture.address().port;
   viewer = await chromium.launch({ executablePath, chromiumSandbox: true });
-  const page = await viewer.newPage({ viewport: { width: 1024, height: 768 }, userAgent: ios12, hasTouch: true });
+  const context = await viewer.newContext({ viewport: { width: 1024, height: 768 }, userAgent: ios12, hasTouch: true });
+  const page = await context.newPage();
   await page.goto('http://127.0.0.1:' + port);
   await page.getByLabel('サーバーのパスワード').fill('test password');
   await page.getByRole('button', { name: '接続', exact: true }).click();
@@ -317,6 +318,10 @@ test('automatically reconnects after server restart, restores both tabs, and red
   const tabs = page.getByRole('button', { name: 'タブ 2', exact: true });
   await tabs.waitFor();
   await page.waitForFunction((url) => document.querySelector('#address').value === url, target + '/second');
+  const otherViewer = await context.newPage();
+  await otherViewer.goto('http://127.0.0.1:' + port);
+  await otherViewer.locator('#welcome').waitFor();
+  await otherViewer.close();
   await page.evaluate(() => { window.restartMarker = true; });
 
   await app.close();
