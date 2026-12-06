@@ -212,8 +212,9 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
     }
     userAgent = req.headers['user-agent'];
     const rtl = url.pathname === '/rtl';
+    const rootStyle = rtl ? ' style="scroll-padding: 0 100px 50% 0 !important; scroll-padding-block-end: 250px !important"' : '';
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.end(`<!doctype html><style>body { background: #008000; height: 6000px; }
+    res.end(`<!doctype html><html${rootStyle}><style>body { background: #008000; height: 6000px; }
       body[dir="rtl"] { width: 1100px; }
       input { position: absolute; top: 50px; left: 50px; }
       aside { position: fixed; inset: 0 0 0 345px; overflow: auto; overscroll-behavior: contain; }
@@ -229,7 +230,7 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
         const reportMotion = () => fetch('/motion?value=' + encodeURIComponent(JSON.stringify({
           scale: visualViewport.scale, top: visualViewport.pageTop, left: visualViewport.pageLeft,
           scroll: scrollY, panel: panel.scrollTop, bottom: document.scrollingElement.scrollHeight - visualViewport.height,
-          rtl: ${rtl}
+          rtl: ${rtl}, padding: getComputedStyle(document.documentElement).scrollPadding
         })));
         if (${rtl}) reportMotion();
         window.addEventListener('scroll', reportMotion);
@@ -381,12 +382,13 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   await touch('touchMove', [[100, 320], [300, 320]]);
   await touch('touchEnd', []);
   const rtlZoom = await until(() => motion.find((event) => event.rtl && event.scale > 1.9 &&
-    Math.abs(event.left - 100) <= 2), 'RTL centered zoom');
+    Math.abs(event.left - 100) <= 2 && Math.abs(event.top - 160) <= 2), 'RTL centered zoom with asymmetric root padding');
   await touch('touchStart', [[100, 320], [200, 320]]);
   await touch('touchMove', [[600, 320], [700, 320]]);
   await touch('touchEnd', []);
-  await until(() => motion.slice(motion.indexOf(rtlZoom) + 1)
+  const rtlPan = await until(() => motion.slice(motion.indexOf(rtlZoom) + 1)
     .find((event) => Math.abs(event.left - (rtlZoom.left - 250)) <= 2), 'RTL pan into negative origin');
+  assert.equal(rtlPan.padding, '0px 100px 250px 0px');
 });
 
 test('automatically reconnects after server restart, restores both tabs, and redirects on authentication failure', async (t) => {

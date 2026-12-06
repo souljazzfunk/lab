@@ -247,15 +247,24 @@ async function runSession(ws, dpr, launch, bookmarks) {
       const y = minY + Math.max(0, Math.min(root.scrollHeight - visible.height, startY + dy - minY));
       const target = document.createElement('span');
       target.style.cssText = 'all: initial; position: absolute; left: 0; top: 0; width: 1px; height: 1px; visibility: hidden';
-      document.documentElement.append(target);
+      const html = document.documentElement;
+      const padding = getComputedStyle(html).scrollPadding;
+      const resetPadding = padding !== 'auto' && padding !== '0px';
+      const originalStyle = resetPadding ? html.getAttribute('style') : null;
+      html.append(target);
       try {
         const { left, top } = target.getBoundingClientRect();
         target.style.left = (x - scrollX - left + (visible.width - 1) / 2) + 'px';
         target.style.top = (y - scrollY - top + (visible.height - 1) / 2) + 'px';
+        if (resetPadding) html.style.cssText += ';scroll-padding:0!important';
         // Align a target outside page content so Chromium scrolls the root visual viewport.
         target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       } finally {
         target.remove();
+        if (resetPadding) {
+          if (originalStyle === null) html.removeAttribute('style');
+          else html.setAttribute('style', originalStyle);
+        }
       }
       const remaining = dy - (visible.pageTop - startY);
       return Math.abs(remaining) >= 1 && Math.sign(remaining) === Math.sign(dy) ? remaining : 0;
