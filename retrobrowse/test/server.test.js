@@ -226,7 +226,7 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
         const panel = document.querySelector('aside');
         const reportMotion = () => fetch('/motion?value=' + encodeURIComponent(JSON.stringify({
           scale: visualViewport.scale, top: visualViewport.pageTop, left: visualViewport.pageLeft,
-          scroll: scrollY, panel: panel.scrollTop
+          scroll: scrollY, panel: panel.scrollTop, bottom: document.scrollingElement.scrollHeight - visualViewport.height
         })));
         window.addEventListener('scroll', reportMotion);
         visualViewport.addEventListener('resize', () => {
@@ -358,6 +358,17 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   await touch('touchEnd', []);
   await page.getByRole('button', { name: 'ページを上にスクロール' }).tap();
   await until(() => motion.slice(motion.indexOf(repeated) + 1).find((event) => event.scroll <= repeated.scroll - step), 'one page up');
+
+  const beforeEdgeZoom = motion.length;
+  await touch('touchStart', [[280, 320], [380, 320]]);
+  await touch('touchMove', [[230, 320], [430, 320]]);
+  await touch('touchEnd', []);
+  const edgeZoom = await until(() => motion.slice(beforeEdgeZoom).find((event) => event.scale > 1.9), 'zoom for edge scrolling');
+  await touch('touchStart', [[box.x + box.width / 2, box.y + box.height / 2]]);
+  const panelScrolled = await until(() => motion.slice(motion.indexOf(edgeZoom) + 1)
+    .find((event) => event.panel > 0), 'held page down reaches the panel at the document edge');
+  await touch('touchEnd', []);
+  assert.ok(Math.abs(panelScrolled.top - panelScrolled.bottom) <= 1);
 });
 
 test('automatically reconnects after server restart, restores both tabs, and redirects on authentication failure', async (t) => {

@@ -235,12 +235,13 @@ async function runSession(ws, dpr, launch, bookmarks) {
   }
 
   async function panViewport(page, dx, dy) {
-    await page.evaluate(({ dx, dy }) => {
+    return page.evaluate(({ dx, dy }) => {
       const visible = window.visualViewport;
       const root = document.scrollingElement;
-      if (!visible || !root) return;
+      if (!visible || !root) return dy;
+      const startY = visible.pageTop;
       const x = Math.max(0, Math.min(root.scrollWidth - visible.width, visible.pageLeft + dx));
-      const y = Math.max(0, Math.min(root.scrollHeight - visible.height, visible.pageTop + dy));
+      const y = Math.max(0, Math.min(root.scrollHeight - visible.height, startY + dy));
       const target = document.createElement('span');
       target.style.cssText = 'all: initial; position: absolute; left: 0; top: 0; width: 1px; height: 1px; visibility: hidden';
       document.documentElement.append(target);
@@ -253,6 +254,8 @@ async function runSession(ws, dpr, launch, bookmarks) {
       } finally {
         target.remove();
       }
+      const remaining = dy - (visible.pageTop - startY);
+      return Math.abs(remaining) >= 1 && Math.sign(remaining) === Math.sign(dy) ? remaining : 0;
     }, { dx, dy });
   }
 
@@ -414,10 +417,10 @@ async function runSession(ws, dpr, launch, bookmarks) {
           scale: window.visualViewport?.scale || 1,
         }));
         const dy = Math.round(visible.height * 0.85) * msg.direction;
-        if (visible.scale > 1) await panViewport(page, 0, dy);
-        else {
+        const remaining = visible.scale > 1 ? await panViewport(page, 0, dy) : dy;
+        if (remaining) {
           await page.mouse.move(visible.width / 2, visible.height / 2);
-          await page.mouse.wheel(0, dy);
+          await page.mouse.wheel(0, remaining);
         }
         break;
       }
