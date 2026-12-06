@@ -274,10 +274,7 @@ async function runSession(ws, dpr, launch, bookmarks) {
     if (tab !== active || closed) return;
     const dx = before.pageX + originX / before.scale - (after.pageX + x / after.scale);
     const dy = before.pageY + originY / before.scale - (after.pageY + y / after.scale);
-    if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) {
-      await tab.page.mouse.move(x / after.scale, y / after.scale);
-      await tab.page.mouse.wheel(dx, dy);
-    }
+    if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) await panViewport(tab.page, dx, dy);
   }
 
   async function capture() {

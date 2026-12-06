@@ -225,7 +225,8 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
         window.addEventListener('resize', reportLayout);
         const panel = document.querySelector('aside');
         const reportMotion = () => fetch('/motion?value=' + encodeURIComponent(JSON.stringify({
-          scale: visualViewport.scale, top: visualViewport.pageTop, scroll: scrollY, panel: panel.scrollTop
+          scale: visualViewport.scale, top: visualViewport.pageTop, left: visualViewport.pageLeft,
+          scroll: scrollY, panel: panel.scrollTop
         })));
         window.addEventListener('scroll', reportMotion);
         visualViewport.addEventListener('resize', () => {
@@ -317,10 +318,13 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   await touch('touchEnd', []);
   const zoomed = await until(() => motion.find((event) => event.scale > 1.9 && event.top > 100), 'remote centered zoom');
 
-  await touch('touchStart', [[280, 320], [380, 320]]);
-  await touch('touchMove', [[280, 220], [380, 220]]);
+  await touch('touchStart', [[420, 320], [520, 320]]);
+  await touch('touchMove', [[380, 220], [480, 220]]);
   await touch('touchEnd', []);
-  const panned = await until(() => motion.find((event) => event.scale > 1.9 && event.top >= zoomed.top + 45), 'remote two-finger pan');
+  const panned = await until(() => motion.slice(motion.indexOf(zoomed) + 1)
+    .find((event) => event.scale > 1.9 && Math.abs(event.top - zoomed.top - 50) <= 2 &&
+      Math.abs(event.left - zoomed.left - 20) <= 2), 'remote two-finger pan over a scrollable panel');
+  assert.equal(panned.panel, 0);
 
   await touch('touchStart', [[150, 320]]);
   await touch('touchMove', [[150, 220]]);
