@@ -517,6 +517,17 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   const closedStep = await until(() => motion.find((event) => event.lock === 'closed' && event.panel > 0),
     'short down uses native wheel in the closed shadow root');
   assert.ok(Math.abs(closedStep.panel - step) <= 1);
+  const center = screen.height / 2;
+  await touch('touchStart', [[334, center], [434, center]]);
+  await touch('touchMove', [[284, center], [484, center]]);
+  await touch('touchEnd', []);
+  const closedZoom = await until(() => motion.find((event) => event.lock === 'closed' && event.scale === 2 &&
+    Math.abs(event.top - center / 2) <= 2), 'zoomed closed-shadow panel');
+  await down.tap();
+  const closedZoomStep = await until(() => motion.slice(motion.indexOf(closedZoom) + 1)
+    .find((event) => event.lock === 'closed' && event.panel > closedZoom.panel), 'short down scrolls the zoomed closed-shadow panel');
+  assert.ok(Math.abs(closedZoomStep.panel - closedZoom.panel - zoomedStep) <= 1,
+    'expected a ' + zoomedStep + 'px zoomed step, got ' + (closedZoomStep.panel - closedZoom.panel) + 'px');
   const closedBottom = await holdScroll(down, (event) => event.lock === 'closed' && event.panel === event.panelBottom,
     'held down uses native wheel to reach the closed shadow panel bottom');
   assert.equal(closedBottom.scroll, 0);
