@@ -10,6 +10,9 @@
   var reconnect = document.getElementById('reconnect');
   var welcome = document.getElementById('welcome');
   var status = document.getElementById('status');
+  var tabsButton = document.getElementById('tabs-button');
+  var tabList = document.getElementById('tab-list');
+  var activeTab;
   var socket, ready, dpr, frameWidth, frameHeight, pendingFrame, decoding, generation = 0;
   var resizeTimer, gesture, pressTimer, composing = false, editable = false, lastTouch = 0;
   var inputQueue = [], inputInFlight = false;
@@ -42,6 +45,8 @@
 
   function queueInput(type, data) {
     if (!ready) return;
+    data = data || {};
+    if (type !== 'tab-switch' && type !== 'tab-close') data.tab = activeTab;
     inputQueue.push({ type: type, data: data });
     flushInput();
   }
@@ -95,6 +100,7 @@
   }
 
   function applyState(state) {
+    welcome.hidden = state.url !== 'about:blank';
     if (document.activeElement !== address) {
       address.value = state.url === 'about:blank' ? '' : state.url;
     }
@@ -105,6 +111,54 @@
       if (!editable && document.activeElement === typing) typing.blur();
       status.textContent = editable ? '入力欄を選択中 — キーボードが出ない場合は「入力」をタップ' : '接続済み';
     }
+  }
+
+  function showTabs(open) {
+    tabList.hidden = !open;
+    tabsButton.setAttribute('aria-expanded', String(open));
+  }
+
+  function applyTabs(message) {
+    if (activeTab !== message.active) {
+      activeTab = message.active;
+      generation++;
+      pendingFrame = null;
+      frameWidth = 0;
+      stopGesture();
+      context.clearRect(0, 0, canvas.width, canvas.height);
+      if (document.activeElement !== address) address.value = '';
+      if (document.activeElement === typing) typing.blur();
+      editable = false;
+      keyboard.setAttribute('aria-pressed', 'false');
+      if (ready) status.textContent = '接続済み';
+    }
+    tabsButton.disabled = !message.tabs.length;
+    tabsButton.textContent = 'タブ ' + message.tabs.length;
+    tabList.textContent = '';
+    message.tabs.forEach(function (tab) {
+      var row = document.createElement('div');
+      row.className = 'tab-row';
+      var select = document.createElement('button');
+      select.type = 'button';
+      select.textContent = tab.title;
+      select.setAttribute('aria-pressed', String(tab.id === activeTab));
+      select.addEventListener('click', function () {
+        queueInput('tab-switch', { id: tab.id });
+        showTabs(false);
+      });
+      var close = document.createElement('button');
+      close.type = 'button';
+      close.textContent = '×';
+      close.setAttribute('aria-label', tab.title + ' を閉じる');
+      close.disabled = message.tabs.length === 1;
+      close.addEventListener('click', function () {
+        queueInput('tab-close', { id: tab.id });
+        showTabs(false);
+      });
+      row.appendChild(select);
+      row.appendChild(close);
+      tabList.appendChild(row);
+    });
   }
 
   function draw() {
@@ -138,6 +192,11 @@
     ready = false;
     inputQueue = [];
     inputInFlight = false;
+    activeTab = undefined;
+    tabsButton.disabled = true;
+    tabsButton.textContent = 'タブ 0';
+    tabList.textContent = '';
+    showTabs(false);
     editable = false;
     pendingFrame = null;
     frameWidth = 0;
@@ -163,9 +222,10 @@
         ready = true;
         resize();
         status.textContent = '接続済み';
+      } else if (msg.type === 'tabs') {
+        applyTabs(msg);
       } else if (msg.type === 'state') {
-        if (msg.url !== 'about:blank') welcome.hidden = true;
-        applyState(msg);
+        if (msg.tab === activeTab) applyState(msg);
       } else if (msg.type === 'input-ack') {
         inputInFlight = false;
         flushInput();
@@ -179,6 +239,8 @@
     channel.onclose = function () {
       if (channel !== socket) return;
       ready = false;
+      tabsButton.disabled = true;
+      showTabs(false);
       status.textContent = lastError || '接続が切れました。ログインが必要な場合はページを開き直してください。';
       reconnect.hidden = false;
     };
@@ -219,7 +281,7 @@
     if (!gesture.dragged && Math.abs(gesture.start.x - next.x) + Math.abs(gesture.start.y - next.y) < 8) return;
     clearTimeout(pressTimer);
     gesture.dragged = true;
-    send('scroll', { x: next.x, y: next.y, dx: gesture.last.x - next.x, dy: gesture.last.y - next.y });
+    send('scroll', { tab: activeTab, x: next.x, y: next.y, dx: gesture.last.x - next.x, dy: gesture.last.y - next.y });
     gesture.last = next;
   }, { passive: false });
 
@@ -232,7 +294,17 @@
   canvas.addEventListener('touchcancel', stopGesture);
   canvas.addEventListener('mousedown', function (event) { event.preventDefault(); });
   canvas.addEventListener('click', function (event) {
-    if (frameWidth && Date.now() - lastTouch > 500) queueInput('tap', point(event));
+    if (!frameWidth || Date.now() - lastTouch <= 500) return;
+    var pos = point(event);
+    pos.newTab = event.ctrlKey || event.metaKey;
+    queueInput('tap', pos);
+  });
+  canvas.addEventListener('auxclick', function (event) {
+    if (event.button !== 1 || !frameWidth) return;
+    event.preventDefault();
+    var pos = point(event);
+    pos.button = 'middle';
+    queueInput('tap', pos);
   });
   canvas.addEventListener('contextmenu', function (event) {
     event.preventDefault();
@@ -245,6 +317,7 @@
     var unit = event.deltaMode === 1 ? 16 : (event.deltaMode === 2 ? frameHeight : 1);
     pos.dx = event.deltaX * unit;
     pos.dy = event.deltaY * unit;
+    pos.tab = activeTab;
     send('scroll', pos);
   }, { passive: false });
 
@@ -283,6 +356,7 @@
     if (document.activeElement === typing) typing.blur();
     openKeyboard();
   });
+  tabsButton.addEventListener('click', function () { showTabs(tabList.hidden); });
   document.getElementById('navigation').addEventListener('submit', function (event) {
     event.preventDefault();
     queueInput('navigate', { value: address.value });

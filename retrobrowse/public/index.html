@@ -20,11 +20,13 @@
       <input id="address" type="text" placeholder="URL または検索語" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
       <button type="submit">開く</button>
       <button type="button" id="keyboard" aria-pressed="false" title="サイトへの入力">入力</button>
+      <button type="button" id="tabs-button" aria-expanded="false" aria-controls="tab-list" disabled>タブ 0</button>
     </form>
     <div class="connection">
       <span id="status" role="status">接続中…</span>
       <button type="button" id="reconnect" hidden>再接続</button>
     </div>
+    <nav id="tab-list" aria-label="開いているタブ" hidden></nav>
   </header>
   <main id="screen" aria-label="リモートブラウザ画面">
     <canvas id="frame" aria-label="ページ画像"></canvas>

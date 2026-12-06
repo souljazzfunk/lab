@@ -7,6 +7,7 @@ const keySet = new Set([
 ]);
 const clamp = (value, fallback, min, max) =>
   Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+const maxTabs = 8;
 
 function destination(value) {
   const text = value.trim();
@@ -25,9 +26,11 @@ function destination(value) {
 }
 
 async function runSession(ws, dpr, launch) {
-  let browser, page, viewport, frame, stream, pendingResize = false;
-  let state = '', queue = Promise.resolve(), queued = 0, closed = false;
+  let browser, context, active, viewport, frame, stream, pendingResize = false;
+  let state = '', tabState = '', nextTabId = 0, activation = 0, queue = Promise.resolve(), queued = 0, closed = false;
   let dialogId = 0, pendingDialog;
+  const tabs = new Map();
+  let recent = [];
   const send = (msg) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   };
@@ -38,14 +41,76 @@ async function runSession(ws, dpr, launch) {
   ws.once('close', close);
   const disconnected = new Promise((resolve) => ws.once('close', resolve));
 
-  function relayDialog(dialog) {
+  function updateTabs() {
+    const next = JSON.stringify({
+      type: 'tabs', active: active?.id,
+      tabs: [...tabs.values()].map(({ page, id, title }) => ({
+        id, title: title || ((!page.url() || page.url() === 'about:blank') ? '空白のページ' : page.url().slice(0, 200)),
+      })),
+    });
+    if (next !== tabState && ws.readyState === WebSocket.OPEN) {
+      ws.send(next);
+      tabState = next;
+    }
+  }
+
+  function activate(tab) {
+    if (tab === active) return;
+    active = tab;
+    activation++;
+    recent = recent.filter((item) => item !== tab);
+    recent.push(tab);
+    frame = null;
+    state = '';
+    updateTabs();
+    tab.prepared = (tab.prepared || Promise.resolve()).then(async () => {
+      if (tab !== active || tab.page.isClosed()) return;
+      await tab.page.setViewportSize(viewport);
+      if (tab === active) await tab.page.bringToFront();
+    }).catch(() => {});
+  }
+
+  function adopt(page) {
+    if (closed || tabs.size >= maxTabs) {
+      page.close().catch(() => {});
+      if (!closed) send({ type: 'error', message: '開けるタブは 8 個までです。' });
+      return;
+    }
+    const tab = { id: ++nextTabId, page, title: '', opener: active };
+    tabs.set(tab.id, tab);
+    page.opener().then((opener) => {
+      if (opener) tab.opener = [...tabs.values()].find((item) => item.page === opener) || tab.opener;
+    }).catch(() => {});
+    page.setDefaultNavigationTimeout(10000);
+    page.on('dialog', (dialog) => relayDialog(tab, dialog));
+    page.on('framenavigated', (remoteFrame) => {
+      if (remoteFrame === page.mainFrame()) {
+        tab.title = '';
+        updateTabs();
+      }
+    });
+    page.on('close', () => {
+      tabs.delete(tab.id);
+      recent = recent.filter((item) => item !== tab);
+      if (closed) return;
+      if (pendingDialog?.tab === tab) pendingDialog = null;
+      if (tab === active) {
+        const next = tab.returnTo && tabs.has(tab.returnTo.id) ? tab.returnTo : recent.at(-1);
+        if (next) activate(next);
+        else ws.close(1000);
+      } else updateTabs();
+    });
+    activate(tab);
+  }
+
+  function relayDialog(tab, dialog) {
     const kind = dialog.type();
-    if (!['alert', 'confirm', 'prompt'].includes(kind) || ws.readyState !== WebSocket.OPEN) {
+    if (tab !== active || !['alert', 'confirm', 'prompt'].includes(kind) || ws.readyState !== WebSocket.OPEN) {
       return dialog.dismiss().catch(() => {});
     }
     const id = ++dialogId;
-    const origin = new URL(page.url()).origin;
-    pendingDialog = { dialog, id, parts: [], size: 0 };
+    const origin = new URL(tab.page.url()).origin;
+    pendingDialog = { dialog, id, tab, parts: [], size: 0 };
     send({ type: 'dialog', id, kind, origin, message: dialog.message(), defaultValue: dialog.defaultValue() });
   }
 
@@ -69,18 +134,28 @@ async function runSession(ws, dpr, launch) {
   }
 
   // Page-script-free focus detection also handles cross-origin frames.
-  async function reportState() {
-    const focused = await Promise.all(page.frames().map((frame) => frame.evaluate(() => {
-      const editableInputs = ['text', 'search', 'url', 'tel', 'email', 'password', 'number'];
-      let el = document.activeElement;
-      while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
-      return Boolean(document.hasFocus() && el && (
-        (el.localName === 'input' && editableInputs.includes(el.type) && !el.disabled && !el.readOnly) ||
-        (el.localName === 'textarea' && !el.disabled && !el.readOnly) ||
-        el.isContentEditable
-      ));
-    }).catch(() => false)));
-    const next = JSON.stringify({ type: 'state', url: page.url(), editable: focused.some(Boolean) });
+  async function reportState(tab) {
+    if (tab !== active || closed) return;
+    const selected = activation;
+    const { page } = tab;
+    const url = page.url();
+    const [title, focused] = await Promise.all([
+      page.title().catch(() => ''),
+      Promise.all(page.frames().map((frame) => frame.evaluate(() => {
+        const editableInputs = ['text', 'search', 'url', 'tel', 'email', 'password', 'number'];
+        let el = document.activeElement;
+        while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+        return Boolean(document.hasFocus() && el && (
+          (el.localName === 'input' && editableInputs.includes(el.type) && !el.disabled && !el.readOnly) ||
+          (el.localName === 'textarea' && !el.disabled && !el.readOnly) ||
+          el.isContentEditable
+        ));
+      }).catch(() => false))),
+    ]);
+    if (activation !== selected || page.url() !== url || closed) return;
+    tab.title = title.slice(0, 200);
+    updateTabs();
+    const next = JSON.stringify({ type: 'state', tab: tab.id, url, editable: focused.some(Boolean) });
     if (next !== state && ws.readyState === WebSocket.OPEN) {
       ws.send(next);
       state = next;
@@ -90,19 +165,35 @@ async function runSession(ws, dpr, launch) {
   async function capture() {
     while (!closed) {
       if (!pendingResize && ws.readyState === WebSocket.OPEN && ws.bufferedAmount < 256 * 1024) {
+        const tab = active;
+        const selected = activation;
+        await tab.prepared;
         const size = viewport;
-        const jpeg = await page.screenshot({ type: 'jpeg', quality: 62, timeout: 3000 }).catch(() => null);
-        if (jpeg && !closed && size === viewport && !pendingResize && (!frame || !jpeg.equals(frame))) {
+        const jpeg = activation === selected && !closed &&
+          await tab.page.screenshot({ type: 'jpeg', quality: 62, timeout: 3000 }).catch(() => null);
+        if (jpeg && !closed && activation === selected && size === viewport && !pendingResize && (!frame || !jpeg.equals(frame))) {
           frame = jpeg;
           if (ws.readyState === WebSocket.OPEN) ws.send(jpeg);
         }
-        if (!closed) await reportState();
+        if (!closed) await reportState(tab);
       }
       if (!closed) await delay(200);
     }
   }
 
   async function dispatch(msg) {
+    if (msg.type === 'tab-switch' || msg.type === 'tab-close') {
+      const target = tabs.get(msg.id);
+      if (!target) return;
+      if (msg.type === 'tab-switch') activate(target);
+      else if (tabs.size > 1) await target.page.close();
+      return;
+    }
+    const tab = active;
+    if (msg.tab !== undefined && msg.tab !== tab.id) return;
+    await tab.prepared;
+    if (tab !== active && msg.type !== 'resize') return;
+    const { page } = msg.type === 'resize' ? active : tab;
     const point = () => ({
       x: clamp(msg.x, 0, 0, viewport.width - 1),
       y: clamp(msg.y, 0, 0, viewport.height - 1),
@@ -114,9 +205,8 @@ async function runSession(ws, dpr, launch) {
         if (width === viewport.width && height === viewport.height) break;
         pendingResize = true;
         try {
-          const size = { width, height };
-          await page.setViewportSize(size);
-          viewport = size;
+          viewport = { width, height };
+          await page.setViewportSize(viewport);
           frame = null;
         } finally {
           pendingResize = false;
@@ -128,12 +218,33 @@ async function runSession(ws, dpr, launch) {
         if (url) await page.goto(url, { waitUntil: 'commit' });
         break;
       }
-      case 'back': await page.goBack({ waitUntil: 'commit' }); break;
+      case 'back': {
+        if (tab.opener && tabs.size > 1) {
+          tab.history ||= await context.newCDPSession(page);
+          const { currentIndex } = await tab.history.send('Page.getNavigationHistory');
+          if (currentIndex === 0) {
+            tab.returnTo = tab.opener;
+            await page.close();
+            break;
+          }
+        }
+        await page.goBack({ waitUntil: 'commit' });
+        break;
+      }
       case 'forward': await page.goForward({ waitUntil: 'commit' }); break;
       case 'reload': await page.reload({ waitUntil: 'commit' }); break;
       case 'tap': {
         const { x, y } = point();
-        await page.touchscreen.tap(x, y);
+        if (msg.button === 'middle') await page.mouse.click(x, y, { button: 'middle' });
+        else if (msg.newTab === true) {
+          const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+          await page.keyboard.down(modifier);
+          try {
+            await page.mouse.click(x, y);
+          } finally {
+            await page.keyboard.up(modifier);
+          }
+        } else await page.touchscreen.tap(x, y);
         break;
       }
       case 'longpress': {
@@ -155,7 +266,7 @@ async function runSession(ws, dpr, launch) {
         break;
       default: return;
     }
-    await reportState();
+    await reportState(tab);
   }
 
   try {
@@ -164,7 +275,7 @@ async function runSession(ws, dpr, launch) {
     browser.once('disconnected', () => ws.close(1011));
     viewport = { width: 1024, height: 768 };
     const chromeVersion = browser.version();
-    const context = await browser.newContext({
+    context = await browser.newContext({
       viewport,
       deviceScaleFactor: dpr,
       hasTouch: true,
@@ -172,11 +283,8 @@ async function runSession(ws, dpr, launch) {
         '(KHTML, like Gecko) Chrome/' + chromeVersion + ' Safari/537.36',
       acceptDownloads: false,
     });
-    page = await context.newPage();
-    page.setDefaultNavigationTimeout(10000);
-    page.on('dialog', relayDialog);
-    page.on('popup', (popup) => popup.close().catch(() => {}));
-    page.on('close', () => { if (!closed) ws.close(1011); });
+    context.on('page', adopt);
+    await context.newPage();
     if (closed) return;
     ws.on('message', (data, binary) => {
       if (binary) return;

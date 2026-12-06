@@ -279,3 +279,80 @@ test('relays native dialogs to the viewer and returns accept, cancel and prompt 
   ]);
   assert.deepEqual(answers, ['alert returned', true, false, '日本語の回答', null]);
 });
+
+test('opens target-blank, window.open, and modified links in tabs that can be switched and closed', async (t) => {
+  const fixture = http.createServer((req, res) => {
+    const routes = {
+      '/': ['Opener', '#800000',
+        '<a href="/blank" target="_blank">target blank</a>' +
+        '<button onclick="window.open(\'/popup\')">window.open</button><a href="/modified">modified click</a>'],
+      '/blank': ['Blank link', '#008000', '<p>First new tab</p>'],
+      '/popup': ['Script popup', '#000080', '<a href="/inside">Open in same tab</a>'],
+      '/inside': ['Popup history', '#800080', '<p>Popup history</p>'],
+      '/modified': ['Modified link', '#808000', '<p>Modified link</p>'],
+    };
+    const [title, background, body] = routes[req.url] || routes['/'];
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end(`<!doctype html><title>${title}</title>
+      <style>body { background: ${background}; } main { position: absolute; top: 50px; left: 50px; }
+      main > * { display: block; width: 180px; height: 40px; box-sizing: border-box; }</style>
+      <main>${body}</main>`);
+  });
+  await new Promise((resolve) => fixture.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => fixture.close(resolve)));
+  const app = await startServer({ port: 0, executablePath });
+  t.after(app.close);
+  const viewer = await chromium.launch({ executablePath, chromiumSandbox: true });
+  t.after(() => viewer.close());
+  const page = await viewer.newPage({ viewport: { width: 1024, height: 768 }, userAgent: ios12, hasTouch: true });
+  await page.goto('http://127.0.0.1:' + app.server.address().port);
+  await page.getByText('接続済み', { exact: true }).waitFor();
+  const url = 'http://127.0.0.1:' + fixture.address().port;
+  const address = page.locator('#address');
+  const active = (path) => page.waitForFunction((value) => document.getElementById('address').value === value, url + path);
+  const color = (expected) => page.waitForFunction((rgb) => {
+    const pixel = document.querySelector('canvas').getContext('2d').getImageData(10, 10, 1, 1).data;
+    return rgb.every((value, index) => Math.abs(pixel[index] - value) < 20) && pixel[3] === 255;
+  }, expected);
+  const tabs = (count) => page.getByRole('button', { name: 'タブ ' + count, exact: true });
+  const remote = page.locator('canvas');
+  await address.fill(url);
+  await address.press('Enter');
+  await color([128, 0, 0]);
+  await remote.tap({ position: { x: 80, y: 58 } });
+  await active('/blank');
+  await color([0, 128, 0]);
+  await tabs(2).click();
+  await page.getByRole('button', { name: 'Opener', exact: true }).click();
+  await active('/');
+  await color([128, 0, 0]);
+  await remote.tap({ position: { x: 80, y: 101 } });
+  await active('/popup');
+  await color([0, 0, 128]);
+  await tabs(3).click();
+  await page.getByRole('button', { name: 'Blank link', exact: true }).click();
+  await active('/blank');
+  await color([0, 128, 0]);
+  await tabs(3).click();
+  await page.getByRole('button', { name: 'Blank link を閉じる', exact: true }).click();
+  await active('/popup');
+  await color([0, 0, 128]);
+  await remote.tap({ position: { x: 80, y: 58 } });
+  await active('/inside');
+  await page.getByRole('button', { name: '戻る' }).click();
+  await active('/popup');
+  await page.getByRole('button', { name: '戻る' }).click();
+  await active('/');
+  await tabs(1).waitFor();
+  await color([128, 0, 0]);
+  await page.waitForTimeout(550);
+  await remote.click({ position: { x: 80, y: 140 }, button: 'middle' });
+  await active('/modified');
+  await color([128, 128, 0]);
+  await page.getByRole('button', { name: '戻る' }).click();
+  await active('/');
+  await color([128, 0, 0]);
+  await remote.click({ position: { x: 80, y: 140 }, modifiers: ['Control'] });
+  await active('/modified');
+  await tabs(2).waitFor();
+});

@@ -14,6 +14,8 @@ body {
 }
 
 header {
+  position: relative;
+  z-index: 1;
   background: #172333;
   padding: 6px 8px 4px;
   flex: none;
@@ -50,6 +52,35 @@ input::placeholder { color: #afbed1; }
 }
 
 #reconnect { min-height: 28px; margin-left: 8px; }
+
+#tab-list {
+  position: absolute;
+  top: 100%;
+  right: 8px;
+  left: 8px;
+  max-width: 360px;
+  max-height: 52vh;
+  margin-left: auto;
+  padding: 8px;
+  overflow-y: auto;
+  border: 1px solid #5f7794;
+  border-radius: 6px;
+  background: #172333;
+}
+
+.tab-row { display: flex; }
+.tab-row + .tab-row { margin-top: 6px; }
+.tab-row button { min-height: 44px; }
+.tab-row button:first-child {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tab-row button + button { margin-left: 6px; }
+
 
 #screen {
   position: relative;
