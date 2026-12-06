@@ -416,6 +416,10 @@ test('toggles shared bookmarks, opens them in either tab, and retains them after
   await entry(second).click();
   await second.waitForFunction((url) => document.querySelector('#address').value === url, target);
   assert.equal(await second.locator('#tabs-button').textContent(), 'タブ 1');
+  await second.locator('#address').fill('');
+  assert.equal(await second.locator('#address').inputValue(), '');
+  await entry(second).click();
+  await second.waitForFunction((url) => document.querySelector('#address').value === url, target);
 
   await app.close();
   app = await startServer({ ...options, port });

@@ -310,6 +310,7 @@ async function runSession(ws, dpr, launch, bookmarks) {
           await opened.prepared;
         }
         await target.goto(msg.url, { waitUntil: 'commit' });
+        if (active.page === target) state = '';
         break;
       }
       case 'back': {
