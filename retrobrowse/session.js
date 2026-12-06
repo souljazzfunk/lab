@@ -271,6 +271,28 @@ async function runSession(ws, dpr, launch, bookmarks) {
     }, { layout, dx, dy });
   }
 
+  async function jumpScrollPanel(page, direction, jumpDocument) {
+    await page.evaluate(({ direction, jumpDocument }) => {
+      const root = document.scrollingElement;
+      if (jumpDocument && root) {
+        const before = scrollY;
+        window.scrollBy({ top: root.scrollHeight * direction, behavior: 'instant' });
+        if (scrollY !== before) return;
+      }
+      const visible = window.visualViewport;
+      const x = visible ? visible.offsetLeft + visible.width / 2 : innerWidth / 2;
+      const y = visible ? visible.offsetTop + visible.height / 2 : innerHeight / 2;
+      for (let panel = document.elementFromPoint(x, y); panel;
+        panel = panel.parentElement || panel.getRootNode().host) {
+        if (panel === root || panel.scrollHeight <= panel.clientHeight ||
+          !/^(auto|scroll|overlay)$/.test(getComputedStyle(panel).overflowY)) continue;
+        const before = panel.scrollTop;
+        panel.scrollBy({ top: panel.scrollHeight * direction, behavior: 'instant' });
+        if (panel.scrollTop !== before) break;
+      }
+    }, { direction, jumpDocument });
+  }
+
   async function pinch(tab, msg) {
     if (!Number.isFinite(msg.factor) || msg.factor <= 0) return;
     const cdp = await tab.cdp;
@@ -423,16 +445,22 @@ async function runSession(ws, dpr, launch, bookmarks) {
       case 'pinch': await pinch(tab, msg); break;
       case 'page-scroll': {
         if (msg.direction !== -1 && msg.direction !== 1) return;
+        const jump = msg.edge === true;
         const visible = await page.evaluate(() => ({
           width: window.visualViewport?.width || innerWidth,
           height: window.visualViewport?.height || innerHeight,
           scale: window.visualViewport?.scale || 1,
+          documentHeight: document.scrollingElement?.scrollHeight || 0,
         }));
-        const dy = Math.round(visible.height * 0.85) * msg.direction;
-        const cdp = visible.scale > 1 && await tab.cdp;
+        const dy = (jump ? visible.documentHeight : Math.round(visible.height * 0.85)) * msg.direction;
+        const cdp = (jump || visible.scale > 1) && await tab.cdp;
         const layout = cdp && (await cdp.send('Page.getLayoutMetrics')).cssLayoutViewport;
         const remaining = layout ? await panViewport(page, layout, 0, dy) : dy;
-        if (remaining) {
+        if (jump) {
+          if (!layout || Math.abs(dy - remaining) < 1 || visible.documentHeight <= layout.clientHeight) {
+            await jumpScrollPanel(page, msg.direction, !layout);
+          }
+        } else if (remaining) {
           await page.mouse.move(visible.width / 2, visible.height / 2);
           await page.mouse.wheel(0, remaining);
         }

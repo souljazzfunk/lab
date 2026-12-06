@@ -212,14 +212,18 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
     }
     userAgent = req.headers['user-agent'];
     const rtl = url.pathname === '/rtl';
+    const panelOnly = url.pathname === '/panel';
     const rootStyle = rtl ? ' style="scroll-padding: 0 100px 50% 0 !important; scroll-padding-block-end: 250px !important"' : '';
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.end(`<!doctype html><html${rootStyle}><style>body { background: #008000; height: 6000px; }
       body[dir="rtl"] { width: 1100px; }
+      body.panel-only { height: auto; margin: 0; }
+      body.panel-only aside { left: 0; }
       input { position: absolute; top: 50px; left: 50px; }
       aside { position: fixed; inset: 0 0 0 345px; overflow: auto; overscroll-behavior: contain; }
       aside div { height: 5000px; }</style>
-      <body${rtl ? ' dir="rtl"' : ''}><input><aside hidden><div></div></aside><script>
+      <body${rtl ? ' dir="rtl"' : panelOnly ? ' class="panel-only"' : ''}>
+      <input><aside${panelOnly ? '' : ' hidden'}><div></div></aside><script>
         const reportLayout = () => fetch('/layout?value=' + encodeURIComponent(JSON.stringify({
           width: innerWidth, screenWidth: screen.width, dpr: devicePixelRatio,
           touchPoints: navigator.maxTouchPoints
@@ -230,12 +234,13 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
         const reportMotion = () => fetch('/motion?value=' + encodeURIComponent(JSON.stringify({
           scale: visualViewport.scale, top: visualViewport.pageTop, left: visualViewport.pageLeft,
           scroll: scrollY, panel: panel.scrollTop, bottom: document.scrollingElement.scrollHeight - visualViewport.height,
-          rtl: ${rtl}, padding: getComputedStyle(document.documentElement).scrollPadding
+          rtl: ${rtl}, panelOnly: ${panelOnly}, panelBottom: panel.scrollHeight - panel.clientHeight,
+          padding: getComputedStyle(document.documentElement).scrollPadding
         })));
-        if (${rtl}) reportMotion();
+        if (${rtl || panelOnly}) reportMotion();
         window.addEventListener('scroll', reportMotion);
         visualViewport.addEventListener('resize', () => {
-          panel.hidden = visualViewport.scale === 1;
+          panel.hidden = !${panelOnly} && visualViewport.scale === 1;
           reportMotion();
         });
         visualViewport.addEventListener('scroll', reportMotion);
@@ -317,6 +322,16 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', {
     type, touchPoints: points.map(([x, y], id) => ({ x, y, id })),
   });
+  async function holdScroll(button, check, description) {
+    const box = await button.boundingBox();
+    const start = motion.length;
+    await touch('touchStart', [[box.x + box.width / 2, box.y + box.height / 2]]);
+    try {
+      return await until(() => motion.slice(start).find(check), description);
+    } finally {
+      await touch('touchEnd', []);
+    }
+  }
   await touch('touchStart', [[280, 320], [380, 320]]);
   await touch('touchMove', [[230, 320], [430, 320]]);
   await page.waitForFunction(() => document.querySelector('canvas').style.transform.includes('scale(2)'));
@@ -357,23 +372,32 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   const step = Math.round(screen.height * 0.85);
   await down.tap();
   const scrolled = await until(() => motion.find((event) => event.scroll >= unzoomed.scroll + step), 'one page down');
-  const box = await down.boundingBox();
-  await touch('touchStart', [[box.x + box.width / 2, box.y + box.height / 2]]);
-  const repeated = await until(() => motion.find((event) => event.scroll >= scrolled.scroll + step * 2), 'held page down repeats');
-  await touch('touchEnd', []);
-  await page.getByRole('button', { name: 'ページを上にスクロール' }).tap();
-  await until(() => motion.slice(motion.indexOf(repeated) + 1).find((event) => event.scroll <= repeated.scroll - step), 'one page up');
+  const bottom = await holdScroll(down, (event) => event.scale === 1 && event.top > scrolled.top && Math.abs(event.top - event.bottom) <= 1,
+    'held down jumps to the document bottom');
+  await up.tap();
+  const oneUp = await until(() => motion.slice(motion.indexOf(bottom) + 1)
+    .find((event) => event.scroll <= bottom.scroll - step), 'one page up');
+  assert.ok(Math.abs(bottom.scroll - oneUp.scroll - step) <= 2);
+  const upBox = await up.boundingBox();
+  await page.mouse.move(upBox.x + upBox.width / 2, upBox.y + upBox.height / 2);
+  await page.mouse.down();
+  await until(() => motion.slice(motion.indexOf(oneUp) + 1)
+    .find((event) => event.scale === 1 && event.top === 0), 'held up with a mouse jumps to the document top');
+  await page.mouse.up();
 
   const beforeEdgeZoom = motion.length;
   await touch('touchStart', [[280, 320], [380, 320]]);
   await touch('touchMove', [[230, 320], [430, 320]]);
   await touch('touchEnd', []);
-  const edgeZoom = await until(() => motion.slice(beforeEdgeZoom).find((event) => event.scale > 1.9), 'zoom for edge scrolling');
-  await touch('touchStart', [[box.x + box.width / 2, box.y + box.height / 2]]);
-  const panelScrolled = await until(() => motion.slice(motion.indexOf(edgeZoom) + 1)
-    .find((event) => event.panel > 0), 'held page down reaches the panel at the document edge');
-  await touch('touchEnd', []);
+  await until(() => motion.slice(beforeEdgeZoom).find((event) => event.scale > 1.9 && event.left > 150), 'zoom for edge scrolling');
+  const zoomBottom = await holdScroll(down, (event) => event.scale > 1.9 && Math.abs(event.top - event.bottom) <= 1,
+    'held down jumps to the visual viewport bottom');
+  assert.equal(zoomBottom.panel, 0);
+  await down.tap();
+  const panelScrolled = await until(() => motion.slice(motion.indexOf(zoomBottom) + 1)
+    .find((event) => event.panel > 0), 'short page down reaches the panel at the document edge');
   assert.ok(Math.abs(panelScrolled.top - panelScrolled.bottom) <= 1);
+  await holdScroll(up, (event) => event.scale > 1.9 && event.top === 0, 'held up jumps to the visual viewport top');
 
   await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port + '/rtl');
   await page.locator('#address').press('Enter');
@@ -389,6 +413,13 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   const rtlPan = await until(() => motion.slice(motion.indexOf(rtlZoom) + 1)
     .find((event) => Math.abs(event.left - (rtlZoom.left - 250)) <= 2), 'RTL pan into negative origin');
   assert.equal(rtlPan.padding, '0px 100px 250px 0px');
+
+  await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port + '/panel');
+  await page.locator('#address').press('Enter');
+  await until(() => motion.find((event) => event.panelOnly && event.scale === 1), 'full-screen scroll panel');
+  await holdScroll(down, (event) => event.panelOnly && event.panel > 0 && event.panel === event.panelBottom,
+    'held down jumps to the bottom of the full-screen panel');
+  await holdScroll(up, (event) => event.panelOnly && event.panel === 0, 'held up jumps to the top of the full-screen panel');
 });
 
 test('automatically reconnects after server restart, restores both tabs, and redirects on authentication failure', async (t) => {

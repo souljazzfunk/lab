@@ -234,6 +234,7 @@
       pendingFrame = null;
       frameWidth = 0;
       stopGesture();
+      stopPageScroll();
       welcome.hidden = true;
       context.clearRect(0, 0, canvas.width, canvas.height);
       if (document.activeElement !== address) address.value = '';
@@ -622,23 +623,27 @@
   });
   ['scroll-up', 'scroll-down'].forEach(function (id, index) {
     var button = document.getElementById(id);
-    function scroll() { queueInput('page-scroll', { direction: index ? 1 : -1 }); }
-    function repeat() {
-      scroll();
-      scrollTimer = setTimeout(repeat, 240);
-    }
+    function scroll(edge) { queueInput('page-scroll', { direction: index ? 1 : -1, edge: edge }); }
     function start() {
       stopPageScroll();
-      scroll();
-      scrollTimer = setTimeout(repeat, 380);
+      scrollTimer = setTimeout(function () {
+        stopPageScroll();
+        scroll(true);
+      }, 380);
+    }
+    function finish() {
+      if (!scrollTimer) return;
+      stopPageScroll();
+      scroll(false);
     }
     button.addEventListener('mousedown', function (event) { if (event.button === 0) start(); });
+    button.addEventListener('mouseup', function (event) { if (event.button === 0) finish(); });
     button.addEventListener('mouseleave', stopPageScroll);
     button.addEventListener('touchstart', function (event) { event.preventDefault(); start(); }, { passive: false });
-    button.addEventListener('touchend', stopPageScroll);
+    button.addEventListener('touchend', finish);
     button.addEventListener('touchcancel', stopPageScroll);
     button.addEventListener('contextmenu', function (event) { event.preventDefault(); });
-    button.addEventListener('click', function (event) { if (!event.detail) scroll(); });
+    button.addEventListener('click', function (event) { if (!event.detail) scroll(false); });
   });
   window.addEventListener('mouseup', stopPageScroll);
   window.addEventListener('blur', stopPageScroll);
