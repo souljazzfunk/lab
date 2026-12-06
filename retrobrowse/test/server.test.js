@@ -182,8 +182,12 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   await page.getByLabel('サーバーのパスワード').fill('fixture-password');
   await page.getByRole('button', { name: '接続', exact: true }).click();
   await page.getByText('接続済み', { exact: true }).waitFor();
+  const welcome = page.locator('#welcome');
+  await welcome.waitFor();
+  assert.notEqual(await welcome.evaluate((node) => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
   await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port);
   await page.locator('#address').press('Enter');
+  await welcome.waitFor({ state: 'hidden' });
   await page.waitForFunction(() => document.querySelector('canvas').getContext('2d').getImageData(10, 10, 1, 1).data[1] > 100 &&
     document.querySelector('canvas').getContext('2d').getImageData(10, 10, 1, 1).data[2] < 30);
   await page.locator('canvas').tap({ position: { x: 80, y: 60 } });
