@@ -7,3 +7,4 @@
 - [`simple-english/`](simple-english/): 平易で誤解のない英語を書くスキル Simple English(AminBlg 作)を取り込んだもの。`/plugin install simple-english@lab` で入る
 - [`bilingual-slides/`](bilingual-slides/): 日英バイリンガルとライト / ダーク切り替えつきのプロ向けスライドを HTML アーティファクトで作るスキル。`/plugin install bilingual-slides@lab` で入る
 - [`prime-filter-extension/`](prime-filter-extension/): Prime Video のウォッチリストをプライム見放題だけに絞り込む Chrome 拡張機能
+- [`retrobrowse/`](retrobrowse/): iOS 12 の Safari から、別の PC の最新 Chromium を使ってウェブを見るリモートブラウザ

@@ -1,0 +1,4 @@
+node_modules/
+.retrobrowse-data/
+.git/
+test/
