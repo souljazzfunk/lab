@@ -182,4 +182,11 @@ jobs:
       - name: merge する
         env:
           SHA: ${{ needs.sync.outputs.sha }}
-        run: gh pr merge "$BRANCH" --repo "$GITHUB_REPOSITORY" --squash --delete-branch --match-head-commit "$SHA"
+        # 別の同期が同時に main へ merge すると「Base branch was modified」で落ちるので、少し待って繰り返す
+        run: |
+          for i in 1 2 3 4 5; do
+            gh pr merge "$BRANCH" --repo "$GITHUB_REPOSITORY" --squash --delete-branch --match-head-commit "$SHA" && exit 0
+            echo "merge に失敗しました($i 回目)。待ってやり直します"
+            sleep $((i * 15))
+          done
+          exit 1
