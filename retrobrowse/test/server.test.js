@@ -586,12 +586,21 @@ test('double tap fits an article, falls back on blank space, and resets zoom in 
       return res.writeHead(204).end();
     }
     res.setHeader('Content-Type', 'text/html');
+    if (url.pathname === '/frame-content') {
+      return res.end(`<!doctype html><style>
+        body { margin: 0; }
+        article { position: absolute; left: 20px; top: 12px; width: 266px; height: 110px; }
+        button { position: absolute; left: 40px; top: 65px; }
+      </style><article><button>Frame action</button></article>
+      <script>addEventListener('click', (event) => fetch('/click?x=' + event.clientX, { mode: 'no-cors' }));</script>`);
+    }
     res.end(`<!doctype html><style>
       body { margin: 0; background: #cee5f5; height: 2400px; }
       article { position: absolute; left: 280px; top: 180px; width: 380px; height: 260px; background: #192e42; }
       .control { position: absolute; left: 50px; width: 40px; height: 24px; }
       aside { position: absolute; top: 490px; width: 100px; height: 40px; }
       section { position: absolute; height: 50px; }
+      iframe { position: absolute; left: 675px; width: 320px; height: 140px; border: 4px solid; }
     </style><article><p><span>Reading column</span></p>
       <button class="control" style="top:90px"><span>Go</span></button>
       <div class="control" style="top:130px" role="button">Role</div>
@@ -599,7 +608,9 @@ test('double tap fits an article, falls back on blank space, and resets zoom in 
       <a class="control" style="top:210px" href="/other" onclick="event.preventDefault()">Link</a>
     </article><aside style="left:230px">First block</aside><aside style="left:332px">Second block</aside>
     <section style="top:540px;left:52px;width:920px">Wide column</section>
-    <section style="top:610px;left:27px;width:970px">Nearly full-width column</section><script>
+    <section style="top:610px;left:27px;width:970px">Nearly full-width column</section>
+    <iframe style="top:100px" src="/frame-content"></iframe>
+    <iframe style="top:300px" sandbox="allow-scripts" src="/frame-content"></iframe><script>
       const view = visualViewport;
       function report() {
         fetch('/motion?v=' + encodeURIComponent(JSON.stringify({
@@ -673,6 +684,17 @@ test('double tap fits an article, falls back on blank space, and resets zoom in 
   await doubleTap(420, 560, (event) => event.scale === 1, 'reset after wide fit');
   await doubleTap(420, 630, (event) => event.scale === 2 && Math.abs(event.x - 164) < 2,
     'tap-centered fallback instead of a barely perceptible fit');
+  await doubleTap(420, 630, (event) => event.scale === 1, 'reset after nearly full-width fallback');
+  const clickStart = clicks.length;
+  await tap(733, 183);
+  await tap(733, 183);
+  await until(() => clicks.length === clickStart + 2, 'both clicks reach a same-origin iframe control');
+  const frameFit = (1024 - 24) / 266;
+  await doubleTap(730, 145, (event) => Math.abs(event.scale - frameFit) < 0.01 &&
+    Math.abs(event.x - (832 - 512 / frameFit)) < 2, 'fit and center a same-origin iframe column');
+  await doubleTap(730, 145, (event) => event.scale === 1, 'reset after same-origin iframe zoom');
+  await doubleTap(730, 345, (event) => event.scale === 2 && Math.abs(event.x - 474) < 2,
+    'tap-centered fallback in a cross-origin iframe');
 });
 
 test('overlay fills the viewport, navigates history, scrolls vertically, and survives reload', async (t) => {

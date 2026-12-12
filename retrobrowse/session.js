@@ -358,25 +358,43 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
       const view = window.visualViewport;
       x += view?.offsetLeft || 0;
       y += view?.offsetTop || 0;
-      let hit = document.elementFromPoint(x, y);
-      while (hit?.shadowRoot) {
-        const inner = hit.shadowRoot.elementFromPoint(x, y);
-        if (!inner || inner === hit) break;
-        hit = inner;
+      let owner = document, left = 0, scale = 1, hit;
+      while (true) {
+        hit = owner.elementFromPoint(x, y);
+        while (hit?.shadowRoot) {
+          const inner = hit.shadowRoot.elementFromPoint(x, y);
+          if (!inner || inner === hit) break;
+          hit = inner;
+        }
+        if (hit?.localName !== 'iframe') break;
+        const child = hit.contentDocument;
+        if (!child) return { hit };
+        const bounds = hit.getBoundingClientRect();
+        const style = getComputedStyle(hit);
+        const sx = bounds.width / hit.offsetWidth, sy = bounds.height / hit.offsetHeight;
+        if (!(sx > 0 && sy > 0)) return { hit };
+        const insetX = hit.clientLeft + parseFloat(style.paddingLeft);
+        const insetY = hit.clientTop + parseFloat(style.paddingTop);
+        left += (bounds.left + insetX * sx) * scale;
+        scale *= sx;
+        x = (x - bounds.left) / sx - insetX;
+        y = (y - bounds.top) / sy - insetY;
+        if (x < 0 || y < 0 || x >= child.documentElement?.clientWidth || y >= child.documentElement?.clientHeight) return { hit };
+        owner = child;
       }
       let block = null;
       for (let el = hit; el; el = el.assignedSlot || el.parentElement || el.getRootNode().host) {
-        if (el.matches('a[href], area[href], button, input, select, textarea, label, summary, iframe, audio[controls], video[controls], ' +
+        if (el.matches('a[href], area[href], button, input, select, textarea, label, summary, audio[controls], video[controls], ' +
           '[role~="button"], [role~="link"], [role~="checkbox"], [role~="radio"], [role~="switch"], [role~="tab"], [role~="menuitem"]') ||
           el.isContentEditable || typeof el.onclick === 'function' || typeof el.ondblclick === 'function' ||
           el.hasAttribute('onclick') || el.hasAttribute('ondblclick')) return { hit, interactive: true };
-        if (block || el === document.body || el === document.documentElement) continue;
+        if (block || el === owner.body || el === owner.documentElement) continue;
         const display = getComputedStyle(el).display;
         if ((display === 'inline' && !/^(img|svg|canvas|video)$/.test(el.localName)) || display === 'contents') continue;
         const bounds = el.getBoundingClientRect();
         if (bounds.width >= 32 && bounds.height >= 12) block = el;
       }
-      return { hit, block };
+      return { hit, block, left, scale };
     }, { x, y }).catch(() => null);
   }
 
@@ -393,7 +411,10 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
         if (a.interactive || b.interactive || !a.hit || !b.hit ||
           (a.hit !== b.hit && (!a.block || a.block !== b.block))) return null;
         const bounds = b.block?.getBoundingClientRect();
-        return bounds ? { width: bounds.width, center: bounds.left + bounds.width / 2 } : {};
+        return bounds ? {
+          width: bounds.width * b.scale,
+          center: b.left + (bounds.left + bounds.width / 2) * b.scale,
+        } : {};
       }, second).catch(() => null);
     } finally {
       if (first.target) void first.target.dispose().catch(() => {});
