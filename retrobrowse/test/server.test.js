@@ -534,7 +534,7 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   assert.equal(closedBottom.scroll, 0);
 });
 
-test('overlay fills the viewport, scrolls in all directions, and survives reload', async (t) => {
+test('overlay fills the viewport, navigates history, scrolls vertically, and survives reload', async (t) => {
   const positions = [], keys = [];
   const fixture = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -547,16 +547,15 @@ test('overlay fills the viewport, scrolls in all directions, and survives reload
       return res.writeHead(204).end();
     }
     res.setHeader('Content-Type', 'text/html');
-    res.end(`<!doctype html><style>body { margin:0; width:3000px; height:4000px; }</style><script>
+    res.end(`<!doctype html><style>body { margin:0; height:4000px; }</style><script>
       const report = () => fetch('/position?v=' + encodeURIComponent(JSON.stringify({
-        x: scrollX, y: scrollY, width: innerWidth, height: innerHeight
+        y: scrollY, width: innerWidth, height: innerHeight, path: location.pathname
       })));
-      for (const event of ['resize', 'scroll']) addEventListener(event, report);
+      for (const event of ['pageshow', 'resize', 'scroll']) addEventListener(event, report);
       addEventListener('keydown', (event) => {
         event.preventDefault();
         fetch('/key?v=' + encodeURIComponent(event.key));
       });
-      report();
     </script>`);
   });
   await new Promise((resolve) => fixture.listen(0, '127.0.0.1', resolve));
@@ -581,9 +580,11 @@ test('overlay fills the viewport, scrolls in all directions, and survives reload
   }
   await page.goto('http://127.0.0.1:' + app.server.address().port);
   await page.getByText('接続済み', { exact: true }).waitFor();
-  await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port);
-  await page.locator('#address').press('Enter');
-  await until(() => positions.length > 0, 'remote page load');
+  for (const path of ['/first', '/second']) {
+    await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port + path);
+    await page.locator('#address').press('Enter');
+    await until(() => positions.at(-1)?.path === path, 'remote page ' + path);
+  }
   await page.getByRole('button', { name: '全画面モード' }).tap();
   await page.locator('#toolbar').waitFor({ state: 'hidden' });
   await until(() => positions.find((value) => value.width === 1024 && value.height === 768), 'full remote landscape viewport');
@@ -592,23 +593,23 @@ test('overlay fills the viewport, scrolls in all directions, and survives reload
   await page.locator('#frame').tap();
   await page.keyboard.press('ArrowRight');
   await until(() => keys.includes('ArrowRight'), 'right arrow forwarded after tapping the canvas');
-  await page.locator('#overlay-right').tap();
-  await until(() => positions.find((value) => value.x === Math.round(1024 * 0.85)), 'horizontal step right');
   await page.locator('#overlay-left').tap();
-  await until(() => positions.at(-1).x === 0, 'horizontal step left');
+  await page.waitForFunction(() => document.getElementById('address').value.endsWith('/first'));
+  await page.locator('#overlay-right').tap();
+  await page.waitForFunction(() => document.getElementById('address').value.endsWith('/second'));
   await page.locator('#overlay-down').tap();
   await until(() => positions.find((value) => value.y === Math.round(768 * 0.85)), 'vertical step down');
   await page.locator('#overlay-up').tap();
   await until(() => positions.at(-1).y === 0, 'vertical step up');
 
   const cdp = await page.context().newCDPSession(page);
-  for (const [side, edge] of [['right', 3000 - 1024], ['left', 0]]) {
+  for (const [side, edge] of [['down', 4000 - 768], ['up', 0]]) {
     const box = await page.locator('#overlay-' + side).boundingBox();
     await cdp.send('Input.dispatchTouchEvent', {
       type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
     });
     try {
-      await until(() => positions.at(-1).x === edge, 'horizontal jump ' + side);
+      await until(() => positions.at(-1).y === edge, 'vertical jump ' + side);
     } finally {
       await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     }

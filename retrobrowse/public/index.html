@@ -15,11 +15,11 @@
     <canvas id="frame" aria-label="ページ画像"></canvas>
     <textarea id="typing" aria-label="サイトへの入力" tabindex="-1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
     <p id="welcome">RetroBrowse — URL を入力するか、ブックマークを開いてください。</p>
-    <div id="overlay-controls" role="group" aria-label="全画面スクロール操作" hidden>
-      <button type="button" id="overlay-left" class="page-scroll" data-axis="x" data-direction="-1" aria-label="ページを左にスクロール">←</button>
-      <button type="button" id="overlay-right" class="page-scroll" data-axis="x" data-direction="1" aria-label="ページを右にスクロール">→</button>
-      <button type="button" id="overlay-up" class="page-scroll" data-direction="-1" aria-label="ページを上にスクロール">↑</button>
-      <button type="button" id="overlay-down" class="page-scroll" data-direction="1" aria-label="ページを下にスクロール">↓</button>
+    <div id="overlay-controls" role="group" aria-label="全画面ブラウザ操作" hidden>
+      <button type="button" id="overlay-left" class="overlay-arrow" aria-label="戻る">←</button>
+      <button type="button" id="overlay-right" class="overlay-arrow" aria-label="進む">→</button>
+      <button type="button" id="overlay-up" class="overlay-arrow page-scroll" data-direction="-1" aria-label="ページを上にスクロール">↑</button>
+      <button type="button" id="overlay-down" class="overlay-arrow page-scroll" data-direction="1" aria-label="ページを下にスクロール">↓</button>
       <button type="button" id="overlay-exit" aria-label="ツールバーを表示" title="ツールバーを表示">☰</button>
     </div>
   </main>

@@ -631,13 +631,14 @@
     queueInput('navigate', { value: address.value });
     address.blur();
   });
-  ['back', 'forward', 'reload'].forEach(function (action) {
-    document.getElementById(action).addEventListener('click', function () { queueInput(action); });
+  [['back', 'overlay-left'], ['forward', 'overlay-right'], ['reload']].forEach(function (ids) {
+    ids.forEach(function (id) {
+      document.getElementById(id).addEventListener('click', function () { queueInput(ids[0]); });
+    });
   });
   Array.prototype.forEach.call(document.querySelectorAll('.page-scroll'), function (button) {
     function scroll(edge) {
       queueInput('page-scroll', {
-        axis: button.getAttribute('data-axis') || 'y',
         direction: Number(button.getAttribute('data-direction')),
         edge: edge
       });
