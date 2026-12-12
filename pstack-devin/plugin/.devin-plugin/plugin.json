@@ -1,6 +1,6 @@
 {
   "name": "pstack",
-  "version": "0.15.51-devin.8b41f68.630e389",
+  "version": "0.15.51-devin.c6a1d76.630e389",
   "description": "if you want to go fast, go deep first. pstack helps you write less, but higher quality code. rigorous agent workflows you can parallelize with confidence. (Devin Cloud & Local conversion of the Cursor plugin.)",
   "author": {
     "name": "Lauren Tan"
