@@ -537,10 +537,17 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
 test('automatically reconnects after server restart, restores both tabs, and redirects on authentication failure', async (t) => {
   const dataDir = await mkdtemp(path.join(homedir(), '.retrobrowse-test-'));
   const firstTabWidths = [];
+  const siteCookies = [], siteStorageValues = [];
   const fixture = http.createServer((req, res) => {
     if (req.url.startsWith('/viewport?')) {
-      firstTabWidths.push(Number(new URL(req.url, 'http://localhost').searchParams.get('width')));
+      const { searchParams } = new URL(req.url, 'http://localhost');
+      firstTabWidths.push(Number(searchParams.get('width')));
+      siteStorageValues.push(searchParams.get('stored'));
       return res.writeHead(204).end();
+    }
+    if (req.url === '/') {
+      siteCookies.push(req.headers.cookie || '');
+      if (siteCookies.length === 1) res.setHeader('Set-Cookie', 'site_session=kept; HttpOnly; Path=/');
     }
     res.setHeader('Content-Type', 'text/html');
     res.end(req.url === '/second'
@@ -548,7 +555,8 @@ test('automatically reconnects after server restart, restores both tabs, and red
         '<a href="/oversized#' + 'x'.repeat(4096) + '" target="_blank">Oversized tab</a>'
       : '<title>First tab</title><style>body { background: #ff0000; }</style>' +
         '<a href="/second" target="_blank">Second tab</a>' +
-        (req.url === '/' ? '<script>fetch("/viewport?width=" + innerWidth)</script>' : ''));
+        (req.url === '/' ? '<script>fetch("/viewport?width=" + innerWidth + "&stored=" + localStorage.getItem("site"));' +
+          'localStorage.setItem("site", "kept");</script>' : ''));
   });
   await new Promise((resolve) => fixture.listen(0, '127.0.0.1', resolve));
   let app, viewer;
@@ -605,6 +613,8 @@ test('automatically reconnects after server restart, restores both tabs, and red
   });
   await until(() => firstTabWidths.length === 2, 'restored background tab initial viewport');
   assert.deepEqual(firstTabWidths, [768, 768]);
+  assert.deepEqual(siteCookies, ['', 'site_session=kept']);
+  assert.deepEqual(siteStorageValues, ['null', 'kept']);
 
   const otherViewer = await context.newPage();
   await otherViewer.goto('http://127.0.0.1:' + port);

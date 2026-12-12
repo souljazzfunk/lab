@@ -5,6 +5,7 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 const { WebSocket, WebSocketServer } = require('ws');
 const { runSession, restoreUrl } = require('./session');
+const { siteStorage } = require('./site-storage');
 
 const loopback = new Set(['127.0.0.1', '[::1]', '::1', 'localhost']);
 const authCookie = 'retrobrowse_session';
@@ -147,6 +148,7 @@ function startServer({
   if (![1, 2].includes(dpr)) throw new Error('RETROBROWSE_DPR must be 1 or 2');
   const key = signingKey(dataDir, password);
   const bookmarks = createBookmarkStore(dataDir);
+  const openSiteStorage = siteStorage(dataDir);
   const signature = (expires) => createHmac('sha256', key).update(expires).digest();
   const nowSeconds = () => Math.floor(Date.now() / 1000);
   const passwordHash = digest(password);
@@ -270,7 +272,8 @@ function startServer({
       ws.on('pong', () => { alive = true; });
       ws.once('close', () => clearInterval(heartbeat));
       bookmarks.subscribe(ws);
-      const session = runSession(ws, dpr, () => chromium.launch({ executablePath, chromiumSandbox: true }), bookmarks);
+      const session = runSession(ws, dpr, () => chromium.launch({ executablePath, chromiumSandbox: true }), bookmarks,
+        openSiteStorage());
       sessions.add(session);
       session.finally(() => sessions.delete(session));
     });

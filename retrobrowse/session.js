@@ -37,7 +37,7 @@ function restoreUrl(value) {
   return null;
 }
 
-async function runSession(ws, dpr, launch, bookmarks) {
+async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
   let browser, context, active, viewport, frame, stream, pendingResize = false;
   let state = '', tabState = '', nextTabId = 0, activation = 0, queue = Promise.resolve(), queued = 0, closed = false;
   let dialogId = 0, pendingDialog;
@@ -48,11 +48,15 @@ async function runSession(ws, dpr, launch, bookmarks) {
   const send = (msg) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   };
-  const close = async () => {
-    closed = true;
-    if (browser) await browser.close().catch(() => {});
-  };
-  ws.once('close', close);
+  let checkpoint, storageTimer;
+  function saveSiteStorage() {
+    if (checkpoint || !context) return checkpoint;
+    checkpoint = context.storageState().then(siteStorage.save).catch(() => {
+      if (browser?.isConnected()) console.error('RetroBrowse could not save remote site storage.');
+    }).finally(() => { checkpoint = null; });
+    return checkpoint;
+  }
+  ws.once('close', () => { closed = true; });
   const disconnected = new Promise((resolve) => ws.once('close', resolve));
 
   function updateTabs() {
@@ -524,6 +528,7 @@ async function runSession(ws, dpr, launch, bookmarks) {
     viewport = { width: 1024, height: 768 };
     context = await browser.newContext({
       viewport,
+      storageState: siteStorage.initial,
       deviceScaleFactor: dpr,
       isMobile: false,
       hasTouch: true,
@@ -531,6 +536,9 @@ async function runSession(ws, dpr, launch, bookmarks) {
         '(KHTML, like Gecko) Version/18.6 Safari/605.1.15',
       acceptDownloads: false,
     });
+    storageTimer = setInterval(() => {
+      if (!pendingDialog) saveSiteStorage();
+    }, 2000);
     context.on('page', adopt);
     await context.newPage();
     if (closed) return;
@@ -573,7 +581,12 @@ async function runSession(ws, dpr, launch, bookmarks) {
     send({ type: 'error', message: 'Chromium を起動できませんでした。サーバーの設定を確認してください。' });
     ws.close(1011);
   } finally {
-    await close();
+    closed = true;
+    clearInterval(storageTimer);
+    if (pendingDialog) await pendingDialog.dialog.dismiss().catch(() => {});
+    await checkpoint;
+    await saveSiteStorage();
+    if (browser) await browser.close().catch(() => {});
     await stream;
   }
 }
