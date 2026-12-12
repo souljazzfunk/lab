@@ -550,7 +550,14 @@ test('double tap fits an article, falls back on blank space, and resets zoom in 
     res.end(`<!doctype html><style>
       body { margin: 0; background: #cee5f5; height: 2400px; }
       article { position: absolute; left: 280px; top: 180px; width: 380px; height: 260px; background: #192e42; }
-    </style><article><p><span>Reading column</span></p></article><script>
+      .control { position: absolute; left: 50px; width: 40px; height: 24px; }
+      aside { position: absolute; top: 490px; width: 100px; height: 40px; }
+    </style><article><p><span>Reading column</span></p>
+      <button class="control" style="top:90px"><span>Go</span></button>
+      <div class="control" style="top:130px" role="button">Role</div>
+      <div class="control" style="top:170px" ondblclick="void 0">Handler</div>
+      <a class="control" style="top:210px" href="/other" onclick="event.preventDefault()">Link</a>
+    </article><aside style="left:230px">First block</aside><aside style="left:332px">Second block</aside><script>
       const view = visualViewport;
       function report() {
         fetch('/motion?v=' + encodeURIComponent(JSON.stringify({
@@ -599,6 +606,14 @@ test('double tap fits an article, falls back on blank space, and resets zoom in 
   }
   await tap(72, 60);
   await until(() => clicks.includes(72), 'ordinary single tap');
+  for (const [x1, x2, y] of [[350, 350, 280], [375, 350, 280], [350, 375, 280],
+    [350, 350, 320], [350, 350, 360], [350, 350, 400], [323, 338, 510]]) {
+    const start = clicks.length;
+    await tap(x1, y);
+    await tap(x2, y);
+    await until(() => clicks.length >= start + 2, 'both taps at ' + [x1, x2, y].join(','));
+    assert.deepEqual(clicks.slice(start).sort((a, b) => a - b), [x1, x2].sort((a, b) => a - b));
+  }
   const fit = (1024 - 24) / 380;
   await doubleTap(350, 240, (event) => Math.abs(event.scale - fit) < 0.01 &&
     Math.abs(event.x - (470 - 512 / fit)) < 2 && Math.abs(event.y - (240 - 240 / fit)) < 2, 'fit article');

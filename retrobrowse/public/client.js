@@ -429,6 +429,8 @@
       } else if (msg.type === 'state') {
         latestState = msg;
         if (!restoring && msg.tab === activeTab) applyState(msg);
+      } else if (msg.type === 'zoom-preview') {
+        if (!restoring && msg.tab === activeTab && !gesture) previewZoom(msg);
       } else if (msg.type === 'pong') {
         clearTimeout(pingTimer);
         pingTimer = null;
@@ -471,28 +473,30 @@
     clearZoomPreview();
   }
 
+  function previewZoom(msg) {
+    clearZoomPreview();
+    var bounds = screen.getBoundingClientRect();
+    var x = msg.x * bounds.width / frameWidth;
+    var y = msg.y * bounds.height / frameHeight;
+    var destX = msg.destX * bounds.width / frameWidth;
+    var factor = msg.factor;
+    var left = destX - x * factor;
+    if (factor > 1) left = Math.max(bounds.width * (1 - factor), Math.min(0, left));
+    canvas.style.transformOrigin = x + 'px ' + y + 'px';
+    canvas.style.transform = 'translateX(' + (left + x * (factor - 1)) + 'px) scale(' + factor + ')';
+    zoomPreview = setTimeout(clearZoomPreview, 450);
+  }
+
   function finishTap(tap) {
     var now = Date.now();
     var dx = lastTap ? tap.clientX - lastTap.x : 0;
     var dy = lastTap ? tap.clientY - lastTap.y : 0;
     if (lastTap && now - lastTap.time <= 300 && dx * dx + dy * dy <= 30 * 30) {
       lastTap = null;
-      var bounds = screen.getBoundingClientRect();
-      var x = tap.clientX - bounds.left;
-      var y = tap.clientY - bounds.top;
-      var factor = pageScale > 1 ? 1 / pageScale : 2;
-      var offset = 0;
-      if (factor > 1) {
-        var left = Math.max(bounds.width * (1 - factor), Math.min(0, bounds.width / 2 - x * factor));
-        offset = left + x * (factor - 1);
-      }
-      canvas.style.transformOrigin = x + 'px ' + y + 'px';
-      canvas.style.transform = 'translateX(' + offset + 'px) scale(' + factor + ')';
-      zoomPreview = setTimeout(clearZoomPreview, 450);
       queueInput('smart-zoom', { x: tap.x, y: tap.y, url: currentUrl.length <= 4096 ? currentUrl : '' });
     } else {
       lastTap = { x: tap.clientX, y: tap.clientY, time: now };
-      queueInput('tap', { x: tap.x, y: tap.y });
+      queueInput('tap', { x: tap.x, y: tap.y, smartCandidate: true });
     }
   }
 

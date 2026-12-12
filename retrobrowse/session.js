@@ -115,6 +115,7 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
     page.on('dialog', (dialog) => relayDialog(tab, dialog));
     page.on('framenavigated', (remoteFrame) => {
       if (remoteFrame === page.mainFrame()) {
+        clearSmartTap(tab);
         tab.title = '';
         if (page.url() !== 'about:blank') tab.fresh = false;
         tab.restoredUrl = undefined;
@@ -335,40 +336,72 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
     await zoom(tab, cdp, before, scale, { originX, originY, x, y });
   }
 
-  async function smartZoom(tab, msg) {
-    if (!Number.isFinite(msg.x) || !Number.isFinite(msg.y)) return;
-    const url = tab.page.url();
-    if (msg.url && msg.url !== url) return;
-    const cdp = await tab.cdp;
-    if (!cdp || tab !== active || closed) return;
-    const before = (await cdp.send('Page.getLayoutMetrics')).cssVisualViewport;
-    if (tab.page.url() !== url) return;
-    const x = clamp(msg.x, 0, 0, viewport.width - 1);
-    const y = clamp(msg.y, 0, 0, viewport.height - 1);
-    if (before.scale > 1) {
-      await zoom(tab, cdp, before, 1, { originX: x, originY: y, x, y });
-      return;
-    }
-    const block = await tab.page.evaluate(({ x, y }) => {
+  function clearSmartTap(tab) {
+    const first = tab.smartTap;
+    tab.smartTap = null;
+    if (first) void first.dispose().catch(() => {});
+  }
+
+  function smartTarget(page, x, y) {
+    return page.evaluateHandle(({ x, y }) => {
+      const view = window.visualViewport;
+      x += view?.offsetLeft || 0;
+      y += view?.offsetTop || 0;
       let hit = document.elementFromPoint(x, y);
       while (hit?.shadowRoot) {
         const inner = hit.shadowRoot.elementFromPoint(x, y);
         if (!inner || inner === hit) break;
         hit = inner;
       }
-      for (let el = hit; el && el !== document.body && el !== document.documentElement;
-        el = el.assignedSlot || el.parentElement || el.getRootNode().host) {
+      let block = null;
+      for (let el = hit; el; el = el.assignedSlot || el.parentElement || el.getRootNode().host) {
+        if (el.matches('a[href], area[href], button, input, select, textarea, label, summary, iframe, audio[controls], video[controls], ' +
+          '[role~="button"], [role~="link"], [role~="checkbox"], [role~="radio"], [role~="switch"], [role~="tab"], [role~="menuitem"]') ||
+          el.isContentEditable || typeof el.onclick === 'function' || typeof el.ondblclick === 'function' ||
+          el.hasAttribute('onclick') || el.hasAttribute('ondblclick')) return { hit, interactive: true };
+        if (block || el === document.body || el === document.documentElement) continue;
         const display = getComputedStyle(el).display;
-        if ((display === 'inline' && !/^(img|svg|canvas|video|iframe)$/.test(el.localName)) || display === 'contents') continue;
+        if ((display === 'inline' && !/^(img|svg|canvas|video)$/.test(el.localName)) || display === 'contents') continue;
         const bounds = el.getBoundingClientRect();
-        if (bounds.width < 32 || bounds.height < 12 || bounds.width >= innerWidth * 0.9) continue;
-        return { width: bounds.width, center: bounds.left + bounds.width / 2 };
+        if (bounds.width >= 32 && bounds.height >= 12) block = el;
       }
-      return null;
-    }, { x, y });
-    if (tab !== active || closed || tab.page.url() !== url) return;
-    const scale = block ? clamp((before.clientWidth - 24) / block.width, 2, 1.5, 4) : 2;
-    await zoom(tab, cdp, before, scale, { originX: block?.center ?? x, originY: y, x: viewport.width / 2, y });
+      return { hit, block };
+    }, { x, y }).catch(() => null);
+  }
+
+  async function smartZoom(tab, msg, point) {
+    const { page } = tab;
+    const url = page.url();
+    const first = tab.smartTap;
+    tab.smartTap = null;
+    const second = first && (!msg.url || msg.url === url) && await smartTarget(page, point.x, point.y);
+    let target;
+    try {
+      if (second) target = await first.evaluate((a, b) => {
+        if (a.interactive || b.interactive || !a.hit || !b.hit ||
+          (a.hit !== b.hit && (!a.block || a.block !== b.block))) return null;
+        const bounds = b.block?.getBoundingClientRect();
+        return bounds ? { width: bounds.width, center: bounds.left + bounds.width / 2 } : {};
+      }, second).catch(() => null);
+    } finally {
+      if (first) void first.dispose().catch(() => {});
+      if (second) void second.dispose().catch(() => {});
+    }
+    if (tab !== active || closed) return;
+    const cdp = target && await tab.cdp;
+    if (!cdp || page.url() !== url) return page.touchscreen.tap(point.x, point.y);
+    const before = (await cdp.send('Page.getLayoutMetrics')).cssVisualViewport;
+    if (tab !== active || closed) return;
+    if (page.url() !== url) return page.touchscreen.tap(point.x, point.y);
+    const x = clamp(msg.x, 0, 0, viewport.width - 1);
+    const y = clamp(msg.y, 0, 0, viewport.height - 1);
+    const width = target.width;
+    const fits = width >= 32 && width < before.clientWidth * 0.9;
+    const scale = before.scale > 1 ? 1 : fits ? clamp((before.clientWidth - 24) / width, 2, 1.5, 4) : 2;
+    const originX = scale > 1 && fits ? target.center : x;
+    const destX = scale > 1 ? viewport.width / 2 : x;
+    send({ type: 'zoom-preview', tab: tab.id, x: originX, y, destX, factor: scale / before.scale });
+    await zoom(tab, cdp, before, scale, { originX, originY: y, x: destX, y });
   }
 
   async function zoom(tab, cdp, before, scale, { originX, originY, x, y }) {
@@ -486,6 +519,7 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
       case 'forward': await page.goForward({ waitUntil: 'commit' }); break;
       case 'reload': await page.reload({ waitUntil: 'commit' }); break;
       case 'tap': {
+        clearSmartTap(tab);
         const { x, y } = point();
         if (msg.button === 'middle') await page.mouse.click(x, y, { button: 'middle' });
         else if (msg.newTab === true) {
@@ -496,7 +530,10 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
           } finally {
             await page.keyboard.up(modifier);
           }
-        } else await page.touchscreen.tap(x, y);
+        } else {
+          if (msg.smartCandidate === true) tab.smartTap = await smartTarget(page, x, y);
+          await page.touchscreen.tap(x, y);
+        }
         break;
       }
       case 'longpress': {
@@ -512,7 +549,7 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
         break;
       }
       case 'pinch': await pinch(tab, msg); break;
-      case 'smart-zoom': await smartZoom(tab, msg); break;
+      case 'smart-zoom': await smartZoom(tab, msg, point()); break;
       case 'page-scroll': {
         if (msg.direction !== -1 && msg.direction !== 1) return;
         const jump = msg.edge === true;
