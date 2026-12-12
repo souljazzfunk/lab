@@ -332,6 +332,46 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
     const y = clamp(msg.y, viewport.height / 2, 0, viewport.height - 1);
     const originX = clamp(msg.originX, x, 0, viewport.width - 1);
     const originY = clamp(msg.originY, y, 0, viewport.height - 1);
+    await zoom(tab, cdp, before, scale, { originX, originY, x, y });
+  }
+
+  async function smartZoom(tab, msg) {
+    if (!Number.isFinite(msg.x) || !Number.isFinite(msg.y)) return;
+    const url = tab.page.url();
+    if (msg.url && msg.url !== url) return;
+    const cdp = await tab.cdp;
+    if (!cdp || tab !== active || closed) return;
+    const before = (await cdp.send('Page.getLayoutMetrics')).cssVisualViewport;
+    if (tab.page.url() !== url) return;
+    const x = clamp(msg.x, 0, 0, viewport.width - 1);
+    const y = clamp(msg.y, 0, 0, viewport.height - 1);
+    if (before.scale > 1) {
+      await zoom(tab, cdp, before, 1, { originX: x, originY: y, x, y });
+      return;
+    }
+    const block = await tab.page.evaluate(({ x, y }) => {
+      let hit = document.elementFromPoint(x, y);
+      while (hit?.shadowRoot) {
+        const inner = hit.shadowRoot.elementFromPoint(x, y);
+        if (!inner || inner === hit) break;
+        hit = inner;
+      }
+      for (let el = hit; el && el !== document.body && el !== document.documentElement;
+        el = el.assignedSlot || el.parentElement || el.getRootNode().host) {
+        const display = getComputedStyle(el).display;
+        if ((display === 'inline' && !/^(img|svg|canvas|video|iframe)$/.test(el.localName)) || display === 'contents') continue;
+        const bounds = el.getBoundingClientRect();
+        if (bounds.width < 32 || bounds.height < 12 || bounds.width >= innerWidth * 0.9) continue;
+        return { width: bounds.width, center: bounds.left + bounds.width / 2 };
+      }
+      return null;
+    }, { x, y });
+    if (tab !== active || closed || tab.page.url() !== url) return;
+    const scale = block ? clamp((before.clientWidth - 24) / block.width, 2, 1.5, 4) : 2;
+    await zoom(tab, cdp, before, scale, { originX: block?.center ?? x, originY: y, x: viewport.width / 2, y });
+  }
+
+  async function zoom(tab, cdp, before, scale, { originX, originY, x, y }) {
     tab.zoomChange++;
     if (scale !== before.scale) await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: scale });
     const { cssVisualViewport: after, cssLayoutViewport: layout } = await cdp.send('Page.getLayoutMetrics');
@@ -472,6 +512,7 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
         break;
       }
       case 'pinch': await pinch(tab, msg); break;
+      case 'smart-zoom': await smartZoom(tab, msg); break;
       case 'page-scroll': {
         if (msg.direction !== -1 && msg.direction !== 1) return;
         const jump = msg.edge === true;

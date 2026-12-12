@@ -534,6 +534,84 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   assert.equal(closedBottom.scroll, 0);
 });
 
+test('double tap fits an article, falls back on blank space, and resets zoom in both viewer modes', async (t) => {
+  const motion = [], clicks = [];
+  const fixture = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/motion') {
+      motion.push(JSON.parse(url.searchParams.get('v')));
+      return res.writeHead(204).end();
+    }
+    if (url.pathname === '/click') {
+      clicks.push(Number(url.searchParams.get('x')));
+      return res.writeHead(204).end();
+    }
+    res.setHeader('Content-Type', 'text/html');
+    res.end(`<!doctype html><style>
+      body { margin: 0; background: #cee5f5; height: 2400px; }
+      article { position: absolute; left: 280px; top: 180px; width: 380px; height: 260px; background: #192e42; }
+    </style><article><p><span>Reading column</span></p></article><script>
+      const view = visualViewport;
+      function report() {
+        fetch('/motion?v=' + encodeURIComponent(JSON.stringify({
+          scale: view.scale, x: view.pageLeft, y: view.pageTop, height: innerHeight
+        })));
+      }
+      view.addEventListener('scroll', report);
+      view.addEventListener('resize', report);
+      addEventListener('resize', report);
+      addEventListener('click', (event) => fetch('/click?x=' + event.clientX));
+      report();
+    </script>`);
+  });
+  await new Promise((resolve) => fixture.listen(0, '127.0.0.1', resolve));
+  let app, viewer;
+  t.after(async () => {
+    await viewer?.close();
+    await app?.close();
+    await new Promise((resolve) => fixture.close(resolve));
+  });
+  app = await startServer({ port: 0, executablePath });
+  viewer = await chromium.launch({ executablePath, chromiumSandbox: true });
+  const page = await viewer.newPage({ viewport: { width: 1024, height: 768 }, hasTouch: true, userAgent: ios12 });
+  await page.goto('http://127.0.0.1:' + app.server.address().port);
+  await page.getByText('接続済み', { exact: true }).waitFor();
+  await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port);
+  await page.locator('#address').press('Enter');
+  await page.waitForFunction(() => {
+    const canvas = document.getElementById('frame');
+    return canvas.width === 1024 && canvas.getContext('2d').getImageData(20, 20, 1, 1).data[2] > 230 &&
+      canvas.getContext('2d').getImageData(350, 240, 1, 1).data[2] < 100;
+  });
+  const cdp = await page.context().newCDPSession(page);
+  async function tap(x, y) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  }
+  async function doubleTap(x, y, check, label) {
+    const start = motion.length, clickStart = clicks.length;
+    await tap(x, y);
+    await tap(x, y);
+    await until(() => motion.slice(start).find(check), label)
+      .catch((error) => assert.fail(error.message + ': ' + JSON.stringify(motion.slice(start))));
+    await until(() => clicks.length > clickStart, 'initial click for ' + label);
+    assert.equal(clicks.length, clickStart + 1);
+  }
+  await tap(72, 60);
+  await until(() => clicks.includes(72), 'ordinary single tap');
+  const fit = (1024 - 24) / 380;
+  await doubleTap(350, 240, (event) => Math.abs(event.scale - fit) < 0.01 &&
+    Math.abs(event.x - (470 - 512 / fit)) < 2 && Math.abs(event.y - (240 - 240 / fit)) < 2, 'fit article');
+  await doubleTap(350, 240, (event) => event.scale === 1, 'reset in toolbar mode');
+
+  await page.getByRole('button', { name: '全画面モード' }).tap();
+  const fullScreen = await until(() => motion.at(-1)?.height === 768 && motion.at(-1), 'full screen resize');
+  await page.waitForFunction(() => document.getElementById('frame').height === 768);
+  await doubleTap(420, 70, (event) => event.scale === 2 && Math.abs(event.x - 164) < 2 &&
+    Math.abs(event.y - (fullScreen.y + 35)) < 2, 'center fallback in overlay mode');
+  await doubleTap(420, 70, (event) => event.scale === 1, 'reset in overlay mode');
+});
+
 test('overlay fills the viewport, navigates history, scrolls vertically, and survives reload', async (t) => {
   const positions = [], keys = [];
   const fixture = http.createServer((req, res) => {
