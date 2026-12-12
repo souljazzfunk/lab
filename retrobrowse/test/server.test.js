@@ -569,6 +569,16 @@ test('overlay fills the viewport, scrolls in all directions, and survives reload
   app = await startServer({ port: 0, executablePath });
   viewer = await chromium.launch({ executablePath, chromiumSandbox: true });
   const page = await viewer.newPage({ viewport: { width: 1024, height: 768 }, hasTouch: true, userAgent: ios12 });
+  async function assertBottomRow(width, height) {
+    let lastRight = 0;
+    for (const direction of ['left', 'right', 'up', 'down']) {
+      const { x, y, width: buttonWidth, height: buttonHeight } = await page.locator('#overlay-' + direction).boundingBox();
+      assert.ok(x >= lastRight);
+      assert.ok(buttonWidth >= width / 5 && buttonHeight >= 120);
+      assert.equal(y + buttonHeight, height);
+      lastRight = x + buttonWidth;
+    }
+  }
   await page.goto('http://127.0.0.1:' + app.server.address().port);
   await page.getByText('接続済み', { exact: true }).waitFor();
   await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port);
@@ -577,6 +587,7 @@ test('overlay fills the viewport, scrolls in all directions, and survives reload
   await page.getByRole('button', { name: '全画面モード' }).tap();
   await page.locator('#toolbar').waitFor({ state: 'hidden' });
   await until(() => positions.find((value) => value.width === 1024 && value.height === 768), 'full remote landscape viewport');
+  await assertBottomRow(1024, 768);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'overlay-exit');
   await page.locator('#frame').tap();
   await page.keyboard.press('ArrowRight');
@@ -604,6 +615,7 @@ test('overlay fills the viewport, scrolls in all directions, and survives reload
   }
   await page.setViewportSize({ width: 768, height: 1024 });
   await until(() => positions.find((value) => value.width === 768 && value.height === 1024), 'full remote portrait viewport');
+  await assertBottomRow(768, 1024);
   await page.reload();
   await page.locator('#overlay-controls').waitFor();
   await page.locator('#toolbar').waitFor({ state: 'hidden' });

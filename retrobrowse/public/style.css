@@ -106,37 +106,41 @@ input::placeholder { color: #afbed1; }
 
 #overlay-controls {
   position: absolute;
-  top: 0;
   right: 0;
   bottom: 0;
   left: 0;
+  display: flex;
+  align-items: flex-end;
   pointer-events: none;
 }
 
 #overlay-controls button {
-  position: absolute;
   pointer-events: auto;
-  background: rgba(16, 24, 34, .65);
-  border-color: rgba(237, 242, 251, .65);
-  color: #fff;
-  font-size: 26px;
-  width: 64px;
-  height: 64px;
-  border-radius: 16px;
+  background: rgba(16, 24, 34, .08);
+  border-color: rgba(16, 24, 34, .09);
+  color: rgba(16, 24, 34, .27);
+  text-shadow: 0 0 2px rgba(255, 255, 255, .3);
 }
 
-#overlay-left, #overlay-right { top: 50%; transform: translateY(-50%); }
-#overlay-up, #overlay-down { left: 50%; transform: translateX(-50%); }
-#overlay-left { left: 12px; }
-#overlay-right { right: 12px; }
-#overlay-up { top: 12px; }
-#overlay-down { bottom: 12px; }
+#overlay-controls .page-scroll {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 128px;
+  padding: 0;
+  border-radius: 12px 12px 0 0;
+  font-size: 64px;
+}
+
+#overlay-controls button + button { margin-left: 4px; }
+#overlay-controls button:active {
+  background: rgba(16, 24, 34, .18);
+  color: rgba(16, 24, 34, .55);
+}
+
 #overlay-controls #overlay-exit {
-  right: 12px;
-  bottom: 12px;
   width: 44px;
   height: 44px;
-  border-radius: 10px;
+  border-radius: 10px 0 0 0;
   font-size: 20px;
 }
 
