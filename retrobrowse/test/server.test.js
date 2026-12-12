@@ -120,22 +120,34 @@ test('renews a signed login cookie after restart and rejects it after a password
 
 test('resizes JPEGs and forwards navigation, taps, long press, scrolling and text over WebSocket', async (t) => {
   const events = [];
+  let slowResponse;
   const fixture = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/event') {
       events.push(url.searchParams.get('value'));
       return res.writeHead(204).end();
     }
+    if (url.pathname === '/slow') {
+      slowResponse = res;
+      return;
+    }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.end(`<!doctype html><meta charset="utf-8"><style>
       body { background: #edb; height: 1800px; margin: 0; }
       #field { position: absolute; left: 30px; top: 30px; width: 180px; height: 35px; }
       #next { position: absolute; top: 85px; left: 30px; }
-    </style><input id="field"><a id="next" href="/next">Next</a><output></output><script>
+      #slow { position: absolute; top: 120px; left: 30px; }
+    </style><input id="field"><a id="next" href="/next">Next</a><a id="slow" href="/slow">Slow</a><output></output><script>
       const field = document.querySelector('input');
       const output = document.querySelector('output');
       const report = (value) => fetch('/event?value=' + encodeURIComponent(value));
       field.addEventListener('click', () => report('clicked'));
+      let slowClicks = 0;
+      document.querySelector('#slow').addEventListener('click', () => {
+        document.title = 'Slow click ' + ++slowClicks;
+        report('slow click');
+      });
+      addEventListener('pageshow', () => report('loaded:' + location.pathname));
       field.addEventListener('input', () => {
         output.value = field.value;
         report(output.value);
@@ -193,6 +205,33 @@ test('resizes JPEGs and forwards navigation, taps, long press, scrolling and tex
   await until(() => messages.some((m) => m.url === target + '/next'), 'forward');
   send('resize', { width: 400, height: 500 });
   await until(() => frames.some((f) => jpegSize(f).join() === '800,1000'), 'rotated JPEG');
+
+  async function secondTap(x, y) {
+    const start = messages.length;
+    send('smart-zoom', { x, y });
+    send('key', { value: 'Home', ack: true });
+    await until(() => messages.slice(start).some((m) => m.type === 'input-ack'), 'smart zoom processed');
+    assert.ok(!messages.slice(start).some((m) => m.type === 'zoom-preview'));
+    return messages.slice(start);
+  }
+  const nextLoads = events.filter((event) => event === 'loaded:/next').length;
+  send('tap', { x: 60, y: 50, smartCandidate: true });
+  await until(() => events.filter((event) => event === 'clicked').length === 2, 'first tap before reload');
+  send('reload');
+  await until(() => events.filter((event) => event === 'loaded:/next').length > nextLoads, 'same-URL reload');
+  const afterReload = await secondTap(60, 50);
+  assert.equal(events.filter((event) => event === 'clicked').length, 2);
+  assert.ok(!afterReload.some((m) => m.editable));
+
+  send('tap', { x: 45, y: 130, smartCandidate: true });
+  try {
+    await until(() => slowResponse && events.includes('slow click'), 'navigation pending before commit');
+    const whilePending = await secondTap(45, 130);
+    assert.equal(events.filter((event) => event === 'slow click').length, 1);
+    assert.ok(!whilePending.some((m) => m.tabs?.some((tab) => tab.title === 'Slow click 2')));
+  } finally {
+    slowResponse?.end('Loaded');
+  }
 });
 
 test('iPad-sized client logs in, draws the frame and sends canvas and keyboard input', async (t) => {

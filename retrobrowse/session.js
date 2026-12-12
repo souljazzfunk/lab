@@ -101,9 +101,15 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
     }
     const tab = {
       id: ++nextTabId, page, title: '', opener: restoring ? undefined : active, fresh: !active, scale: 1, zoomChange: 0,
+      navigation: 0,
     };
     tabs.set(tab.id, tab);
     tab.cdp = context.newCDPSession(page).then(async (session) => {
+      const { frameTree } = await session.send('Page.getFrameTree');
+      session.on('Page.frameStartedNavigating', ({ frameId }) => {
+        if (frameId === frameTree.frame.id) markNavigation(tab);
+      });
+      await session.send('Page.enable');
       await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
       return session;
     }).catch(() => null);
@@ -115,7 +121,7 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
     page.on('dialog', (dialog) => relayDialog(tab, dialog));
     page.on('framenavigated', (remoteFrame) => {
       if (remoteFrame === page.mainFrame()) {
-        clearSmartTap(tab);
+        markNavigation(tab);
         tab.title = '';
         if (page.url() !== 'about:blank') tab.fresh = false;
         tab.restoredUrl = undefined;
@@ -339,7 +345,12 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
   function clearSmartTap(tab) {
     const first = tab.smartTap;
     tab.smartTap = null;
-    if (first) void first.dispose().catch(() => {});
+    if (first?.target) void first.target.dispose().catch(() => {});
+  }
+
+  function markNavigation(tab) {
+    tab.navigation++;
+    clearSmartTap(tab);
   }
 
   function smartTarget(page, x, y) {
@@ -371,28 +382,29 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
 
   async function smartZoom(tab, msg, point) {
     const { page } = tab;
-    const url = page.url();
     const first = tab.smartTap;
+    if (!first) return;
     tab.smartTap = null;
-    const second = first && (!msg.url || msg.url === url) && await smartTarget(page, point.x, point.y);
+    const samePage = () => tab === active && !closed && first.navigation === tab.navigation && first.url === page.url();
+    const second = first.target && samePage() && await smartTarget(page, point.x, point.y);
     let target;
     try {
-      if (second) target = await first.evaluate((a, b) => {
+      if (second) target = await first.target.evaluate((a, b) => {
         if (a.interactive || b.interactive || !a.hit || !b.hit ||
           (a.hit !== b.hit && (!a.block || a.block !== b.block))) return null;
         const bounds = b.block?.getBoundingClientRect();
         return bounds ? { width: bounds.width, center: bounds.left + bounds.width / 2 } : {};
       }, second).catch(() => null);
     } finally {
-      if (first) void first.dispose().catch(() => {});
+      if (first.target) void first.target.dispose().catch(() => {});
       if (second) void second.dispose().catch(() => {});
     }
-    if (tab !== active || closed) return;
+    if (!samePage()) return;
     const cdp = target && await tab.cdp;
-    if (!cdp || page.url() !== url) return page.touchscreen.tap(point.x, point.y);
+    if (!samePage()) return;
+    if (!cdp) return page.touchscreen.tap(point.x, point.y);
     const before = (await cdp.send('Page.getLayoutMetrics')).cssVisualViewport;
-    if (tab !== active || closed) return;
-    if (page.url() !== url) return page.touchscreen.tap(point.x, point.y);
+    if (!samePage()) return;
     const x = clamp(msg.x, 0, 0, viewport.width - 1);
     const y = clamp(msg.y, 0, 0, viewport.height - 1);
     const fit = target.width >= 32 ? (before.clientWidth - 24) / target.width : 0;
@@ -531,7 +543,12 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
             await page.keyboard.up(modifier);
           }
         } else {
-          if (msg.smartCandidate === true) tab.smartTap = await smartTarget(page, x, y);
+          if (msg.smartCandidate === true) {
+            const navigation = tab.navigation, url = page.url();
+            const target = await smartTarget(page, x, y);
+            tab.smartTap = { navigation, url, target };
+            if (tab.navigation !== navigation || page.url() !== url) clearSmartTap(tab);
+          }
           await page.touchscreen.tap(x, y);
         }
         break;

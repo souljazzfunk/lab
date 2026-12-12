@@ -131,7 +131,6 @@
   function applyState(state) {
     var showWelcome = state.welcome && welcome.hidden;
     welcome.hidden = !state.welcome;
-    if (currentUrl !== state.url) lastTap = null;
     if (currentUrl !== state.url || pageScale !== (state.scale || 1)) clearZoomPreview();
     currentUrl = state.url;
     pageScale = state.scale || 1;
@@ -493,7 +492,7 @@
     var dy = lastTap ? tap.clientY - lastTap.y : 0;
     if (lastTap && now - lastTap.time <= 300 && dx * dx + dy * dy <= 30 * 30) {
       lastTap = null;
-      queueInput('smart-zoom', { x: tap.x, y: tap.y, url: currentUrl.length <= 4096 ? currentUrl : '' });
+      queueInput('smart-zoom', { x: tap.x, y: tap.y });
     } else {
       lastTap = { x: tap.clientX, y: tap.clientY, time: now };
       queueInput('tap', { x: tap.x, y: tap.y, smartCandidate: true });
