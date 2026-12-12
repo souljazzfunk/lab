@@ -42,8 +42,11 @@ function siteStorage(dataDir) {
         const current = flatten(state);
         const merged = new Map(saved);
         let changed = false;
-        for (const key of previous.keys()) {
-          if (!current.has(key)) changed = merged.delete(key) || changed;
+        for (const [key, value] of previous) {
+          if (current.has(key)) continue;
+          const shared = saved.get(key);
+          if (!value.item && (shared?.value !== value.value || shared?.expires !== value.expires)) continue;
+          changed = merged.delete(key) || changed;
         }
         for (const [key, value] of current) {
           if (JSON.stringify(previous.get(key)) !== JSON.stringify(value)) {
