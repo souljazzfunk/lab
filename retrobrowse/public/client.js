@@ -484,9 +484,15 @@
     scrollTimer = null;
   }
 
+  function blurOverlayButton() {
+    var focused = document.activeElement;
+    if (focused === overlayEnter || focused === overlayExit) focused.blur();
+  }
+
   canvas.addEventListener('touchstart', function (event) {
     // iOS 12 does not support touch-action: none for drag gestures.
     event.preventDefault();
+    blurOverlayButton();
     lastTouch = Date.now();
     stopGesture();
     if (!frameWidth || !ready || restoring) return;
@@ -539,7 +545,10 @@
   ['gesturestart', 'gesturechange'].forEach(function (type) {
     document.addEventListener(type, function (event) { event.preventDefault(); }, { passive: false });
   });
-  canvas.addEventListener('mousedown', function (event) { event.preventDefault(); });
+  canvas.addEventListener('mousedown', function (event) {
+    event.preventDefault();
+    blurOverlayButton();
+  });
   canvas.addEventListener('click', function (event) {
     if (!frameWidth || Date.now() - lastTouch <= 500) return;
     var pos = point(event);

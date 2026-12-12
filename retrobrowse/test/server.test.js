@@ -535,11 +535,15 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
 });
 
 test('overlay fills the viewport, scrolls in all directions, and survives reload', async (t) => {
-  const positions = [];
+  const positions = [], keys = [];
   const fixture = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/position') {
       positions.push(JSON.parse(url.searchParams.get('v')));
+      return res.writeHead(204).end();
+    }
+    if (url.pathname === '/key') {
+      keys.push(url.searchParams.get('v'));
       return res.writeHead(204).end();
     }
     res.setHeader('Content-Type', 'text/html');
@@ -548,6 +552,10 @@ test('overlay fills the viewport, scrolls in all directions, and survives reload
         x: scrollX, y: scrollY, width: innerWidth, height: innerHeight
       })));
       for (const event of ['resize', 'scroll']) addEventListener(event, report);
+      addEventListener('keydown', (event) => {
+        event.preventDefault();
+        fetch('/key?v=' + encodeURIComponent(event.key));
+      });
       report();
     </script>`);
   });
@@ -569,6 +577,10 @@ test('overlay fills the viewport, scrolls in all directions, and survives reload
   await page.getByRole('button', { name: '全画面モード' }).tap();
   await page.locator('#toolbar').waitFor({ state: 'hidden' });
   await until(() => positions.find((value) => value.width === 1024 && value.height === 768), 'full remote landscape viewport');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'overlay-exit');
+  await page.locator('#frame').tap();
+  await page.keyboard.press('ArrowRight');
+  await until(() => keys.includes('ArrowRight'), 'right arrow forwarded after tapping the canvas');
   await page.locator('#overlay-right').tap();
   await until(() => positions.find((value) => value.x === Math.round(1024 * 0.85)), 'horizontal step right');
   await page.locator('#overlay-left').tap();
@@ -598,6 +610,10 @@ test('overlay fills the viewport, scrolls in all directions, and survives reload
   await page.getByRole('button', { name: 'ツールバーを表示' }).tap();
   await page.locator('#toolbar').waitFor();
   await until(() => positions.at(-1).width === 768 && positions.at(-1).height < 1024, 'remote viewport restored below toolbar');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'overlay-enter');
+  await page.locator('#frame').click();
+  await page.keyboard.press('ArrowLeft');
+  await until(() => keys.includes('ArrowLeft'), 'left arrow forwarded after clicking the canvas');
 });
 
 test('automatically reconnects after server restart, restores both tabs, and redirects on authentication failure', async (t) => {
