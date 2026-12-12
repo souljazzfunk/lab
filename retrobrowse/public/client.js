@@ -7,6 +7,10 @@
   var context = canvas.getContext('2d');
   var typing = document.getElementById('typing');
   var keyboard = document.getElementById('keyboard');
+  var toolbar = document.getElementById('toolbar');
+  var overlay = document.getElementById('overlay-controls');
+  var overlayEnter = document.getElementById('overlay-enter');
+  var overlayExit = document.getElementById('overlay-exit');
   var reconnect = document.getElementById('reconnect');
   var welcome = document.getElementById('welcome');
   var status = document.getElementById('status');
@@ -621,9 +625,14 @@
   ['back', 'forward', 'reload'].forEach(function (action) {
     document.getElementById(action).addEventListener('click', function () { queueInput(action); });
   });
-  ['scroll-up', 'scroll-down'].forEach(function (id, index) {
-    var button = document.getElementById(id);
-    function scroll(edge) { queueInput('page-scroll', { direction: index ? 1 : -1, edge: edge }); }
+  Array.prototype.forEach.call(document.querySelectorAll('.page-scroll'), function (button) {
+    function scroll(edge) {
+      queueInput('page-scroll', {
+        axis: button.getAttribute('data-axis') || 'y',
+        direction: Number(button.getAttribute('data-direction')),
+        edge: edge
+      });
+    }
     function start() {
       stopPageScroll();
       scrollTimer = setTimeout(function () {
@@ -647,11 +656,27 @@
   });
   window.addEventListener('mouseup', stopPageScroll);
   window.addEventListener('blur', stopPageScroll);
+  function setOverlay(enabled) {
+    stopPageScroll();
+    showTabs(false);
+    showBookmarks(false);
+    toolbar.hidden = enabled;
+    overlay.hidden = !enabled;
+    resize();
+  }
+  function toggleOverlay(enabled) {
+    setOverlay(enabled);
+    try { window.localStorage.setItem('retrobrowse.overlay', enabled ? '1' : '0'); } catch (error) {}
+    (enabled ? overlayExit : overlayEnter).focus();
+  }
+  overlayEnter.addEventListener('click', function () { toggleOverlay(true); });
+  overlayExit.addEventListener('click', function () { toggleOverlay(false); });
   reconnect.addEventListener('click', connect);
   window.addEventListener('resize', scheduleResize);
   window.addEventListener('orientationchange', scheduleResize);
   window.addEventListener('pageshow', resume);
   window.addEventListener('online', resume);
   document.addEventListener('visibilitychange', resume);
+  try { setOverlay(window.localStorage.getItem('retrobrowse.overlay') === '1'); } catch (error) {}
   connect();
 }());

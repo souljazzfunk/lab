@@ -534,6 +534,72 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   assert.equal(closedBottom.scroll, 0);
 });
 
+test('overlay fills the viewport, scrolls in all directions, and survives reload', async (t) => {
+  const positions = [];
+  const fixture = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/position') {
+      positions.push(JSON.parse(url.searchParams.get('v')));
+      return res.writeHead(204).end();
+    }
+    res.setHeader('Content-Type', 'text/html');
+    res.end(`<!doctype html><style>body { margin:0; width:3000px; height:4000px; }</style><script>
+      const report = () => fetch('/position?v=' + encodeURIComponent(JSON.stringify({
+        x: scrollX, y: scrollY, width: innerWidth, height: innerHeight
+      })));
+      for (const event of ['resize', 'scroll']) addEventListener(event, report);
+      report();
+    </script>`);
+  });
+  await new Promise((resolve) => fixture.listen(0, '127.0.0.1', resolve));
+  let app, viewer;
+  t.after(async () => {
+    await viewer?.close();
+    await app?.close();
+    await new Promise((resolve) => fixture.close(resolve));
+  });
+  app = await startServer({ port: 0, executablePath });
+  viewer = await chromium.launch({ executablePath, chromiumSandbox: true });
+  const page = await viewer.newPage({ viewport: { width: 1024, height: 768 }, hasTouch: true, userAgent: ios12 });
+  await page.goto('http://127.0.0.1:' + app.server.address().port);
+  await page.getByText('接続済み', { exact: true }).waitFor();
+  await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port);
+  await page.locator('#address').press('Enter');
+  await until(() => positions.length > 0, 'remote page load');
+  await page.getByRole('button', { name: '全画面モード' }).tap();
+  await page.locator('#toolbar').waitFor({ state: 'hidden' });
+  await until(() => positions.find((value) => value.width === 1024 && value.height === 768), 'full remote landscape viewport');
+  await page.locator('#overlay-right').tap();
+  await until(() => positions.find((value) => value.x === Math.round(1024 * 0.85)), 'horizontal step right');
+  await page.locator('#overlay-left').tap();
+  await until(() => positions.at(-1).x === 0, 'horizontal step left');
+  await page.locator('#overlay-down').tap();
+  await until(() => positions.find((value) => value.y === Math.round(768 * 0.85)), 'vertical step down');
+  await page.locator('#overlay-up').tap();
+  await until(() => positions.at(-1).y === 0, 'vertical step up');
+
+  const cdp = await page.context().newCDPSession(page);
+  for (const [side, edge] of [['right', 3000 - 1024], ['left', 0]]) {
+    const box = await page.locator('#overlay-' + side).boundingBox();
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+    });
+    try {
+      await until(() => positions.at(-1).x === edge, 'horizontal jump ' + side);
+    } finally {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    }
+  }
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await until(() => positions.find((value) => value.width === 768 && value.height === 1024), 'full remote portrait viewport');
+  await page.reload();
+  await page.locator('#overlay-controls').waitFor();
+  await page.locator('#toolbar').waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'ツールバーを表示' }).tap();
+  await page.locator('#toolbar').waitFor();
+  await until(() => positions.at(-1).width === 768 && positions.at(-1).height < 1024, 'remote viewport restored below toolbar');
+});
+
 test('automatically reconnects after server restart, restores both tabs, and redirects on authentication failure', async (t) => {
   const dataDir = await mkdtemp(path.join(homedir(), '.retrobrowse-test-'));
   const firstTabWidths = [];
