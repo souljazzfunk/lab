@@ -382,7 +382,7 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
     });
   });
   await page.locator('#keyboard').dispatchEvent('click');
-  assert.equal(await page.getByRole('button', { name: '⌨ 文字入力' }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.getByRole('button', { name: '文字入力' }).getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('body').getAttribute('data-keyboard-refocused'), 'true');
   await page.keyboard.insertText('テスト');
   await page.waitForFunction(() => {
@@ -959,7 +959,7 @@ test('toggles shared bookmarks, opens them in either tab, and retains them after
   const entry = (page) => page.locator('#bookmark-list button').filter({ hasText: target });
   await entry(second).click();
   await second.waitForFunction((url) => document.querySelector('#address').value === url, target);
-  assert.equal(await second.locator('#tabs-button').textContent(), 'タブ 1');
+  assert.equal(await second.locator('#tabs-button').getAttribute('aria-label'), 'タブ 1');
   await second.locator('#address').fill('');
   assert.equal(await second.locator('#address').inputValue(), '');
   await entry(second).click();
@@ -1018,14 +1018,7 @@ test('relays native dialogs to the viewer and returns accept, cancel and prompt 
   const viewer = await chromium.launch({ executablePath, chromiumSandbox: true });
   t.after(() => viewer.close());
   const page = await viewer.newPage();
-  const dialogs = [];
   const fixtureOrigin = 'http://127.0.0.1:' + fixture.address().port;
-  const prefix = '[' + fixtureOrigin + '] のメッセージ:\n';
-  page.on('dialog', (dialog) => {
-    dialogs.push([dialog.type(), dialog.message(), dialog.defaultValue()]);
-    if ([prefix + 'Cancel?', prefix + 'Dismiss?'].includes(dialog.message())) return dialog.dismiss();
-    return dialog.accept(dialog.type() === 'prompt' ? '日本語の回答' : undefined);
-  });
   await page.goto('http://127.0.0.1:' + app.server.address().port);
   await page.getByText('接続済み', { exact: true }).waitFor();
   await page.locator('#address').fill(fixtureOrigin + '/path?query=private');
@@ -1034,17 +1027,25 @@ test('relays native dialogs to the viewer and returns accept, cancel and prompt 
     const pixel = document.querySelector('canvas').getContext('2d').getImageData(10, 10, 1, 1).data;
     return pixel[0] < 30 && pixel[1] > 100 && pixel[2] < 30;
   });
-  for (let i = 0; i < 5; i++) {
+  const steps = [
+    ['Notice', null, true], ['Continue?', null, true], ['Cancel?', null, false],
+    ['Name?', 'Initial value', true], ['Dismiss?', 'Unused value', false],
+  ];
+  const dialog = page.getByRole('dialog', { name: 'Webサイトからのメッセージ' });
+  const reply = dialog.getByRole('textbox');
+  for (const [i, [message, initial, accept]] of steps.entries()) {
     await page.locator('canvas').click({ position: { x: 80, y: 60 } });
+    await dialog.getByText(message, { exact: true }).waitFor();
+    assert.equal(await dialog.locator('#dialog-origin').textContent(), fixtureOrigin);
+    assert.equal(await reply.isVisible(), initial !== null);
+    assert.equal(await dialog.getByRole('button', { name: 'キャンセル' }).isVisible(), i !== 0);
+    if (initial !== null) {
+      assert.equal(await reply.inputValue(), initial);
+      if (accept) await reply.fill('日本語の回答');
+    }
+    await dialog.getByRole('button', { name: accept ? 'OK' : 'キャンセル' }).click();
     await until(() => answers.length > i, 'remote modal answer ' + i);
   }
-  assert.deepEqual(dialogs, [
-    ['alert', prefix + 'Notice', ''],
-    ['confirm', prefix + 'Continue?', ''],
-    ['confirm', prefix + 'Cancel?', ''],
-    ['prompt', prefix + 'Name?', 'Initial value'],
-    ['prompt', prefix + 'Dismiss?', 'Unused value'],
-  ]);
   assert.deepEqual(answers, ['alert returned', true, false, '日本語の回答', null]);
 });
 

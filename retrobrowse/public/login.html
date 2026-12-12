@@ -8,11 +8,16 @@
 </head>
 <body class="login">
   <form method="post" action="/login">
+    <div class="login-mark" aria-hidden="true">
+      <svg class="icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18m-13 5 2 2 5-4"/></svg>
+    </div>
+    <p class="login-kicker">リモートブラウザ</p>
     <h1>RetroBrowse</h1>
+    <p class="login-intro">サーバーに接続して、ブラウジングを始めましょう。</p>
     <!-- login-error -->
     <label for="password">サーバーのパスワード</label>
     <input id="password" type="password" name="password" required autocomplete="current-password">
-    <button type="submit">接続</button>
+    <button type="submit" class="primary">接続</button>
   </form>
 </body>
 </html>

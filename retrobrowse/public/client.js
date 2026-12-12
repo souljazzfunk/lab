@@ -16,12 +16,22 @@
   var status = document.getElementById('status');
   var tabsButton = document.getElementById('tabs-button');
   var overlayTabs = document.getElementById('overlay-tabs');
+  var tabCount = document.getElementById('tab-count');
+  var overlayTabCount = document.getElementById('overlay-tab-count');
   var tabList = document.getElementById('tab-list');
   var bookmarkToggle = document.getElementById('bookmark-toggle');
   var bookmarksButton = document.getElementById('bookmarks-button');
   var bookmarksPanel = document.getElementById('bookmarks-panel');
   var bookmarksEmpty = document.getElementById('bookmarks-empty');
   var bookmarkList = document.getElementById('bookmark-list');
+  var dialogShade = document.getElementById('dialog-shade');
+  var dialogForm = document.getElementById('site-dialog');
+  var dialogOrigin = document.getElementById('dialog-origin');
+  var dialogMessage = document.getElementById('dialog-message');
+  var dialogValue = document.getElementById('dialog-value');
+  var dialogCancel = document.getElementById('dialog-cancel');
+  var dialogOK = document.getElementById('dialog-ok');
+  var currentDialog, dialogFocus;
   var bookmarks = [], currentUrl = '';
   var activeTab;
   var socket, ready, dpr, frameWidth, frameHeight, pendingFrame, decoding, generation = 0;
@@ -92,19 +102,38 @@
   }
 
   function showDialog(msg) {
-    var source = !msg.origin || msg.origin === 'null' ? '表示元不明' : msg.origin;
-    var message = '[' + source + '] のメッセージ:\n' + msg.message;
-    var accepted = true;
-    if (msg.kind === 'alert') window.alert(message);
-    else if (msg.kind === 'confirm') accepted = window.confirm(message);
-    else if (msg.kind === 'prompt') {
-      var value = window.prompt(message, msg.defaultValue);
-      accepted = value !== null;
-      if (accepted) eachTextChunk(value, function (part) {
+    currentDialog = msg;
+    dialogFocus = document.activeElement;
+    showTabs(false);
+    showBookmarks(false);
+    dialogOrigin.textContent = !msg.origin || msg.origin === 'null' ? '表示元不明' : msg.origin;
+    dialogMessage.textContent = msg.message;
+    dialogValue.hidden = msg.kind !== 'prompt';
+    dialogValue.value = msg.defaultValue || '';
+    dialogCancel.hidden = msg.kind === 'alert';
+    dialogShade.hidden = false;
+    (dialogValue.hidden ? dialogOK : dialogValue).focus();
+    if (!dialogValue.hidden) dialogValue.select();
+  }
+
+  function hideDialog() {
+    dialogShade.hidden = true;
+    currentDialog = null;
+    dialogValue.value = '';
+    if (dialogFocus) dialogFocus.focus();
+    dialogFocus = null;
+  }
+
+  function answerDialog(accepted) {
+    if (!currentDialog) return;
+    var msg = currentDialog;
+    if (accepted && msg.kind === 'prompt') {
+      eachTextChunk(dialogValue.value, function (part) {
         send('dialog-answer', { id: msg.id, value: part });
       });
     }
     send('dialog-answer', { id: msg.id, accepted: accepted });
+    hideDialog();
   }
 
   function resize() {
@@ -136,7 +165,7 @@
     currentUrl = state.url;
     pageScale = state.scale || 1;
     updateBookmarkToggle();
-    if (showWelcome && bookmarks.length && latestTabs && latestTabs.tabs.some(function (tab) {
+    if (showWelcome && !toolbar.hidden && !currentDialog && bookmarks.length && latestTabs && latestTabs.tabs.some(function (tab) {
       return tab.id === activeTab && tab.url === 'about:blank';
     })) showBookmarks(true);
     if (document.activeElement !== address) {
@@ -145,9 +174,9 @@
     if (editable !== state.editable) {
       editable = state.editable;
       keyboard.setAttribute('aria-pressed', String(editable));
-      if (editable && document.activeElement !== address) openKeyboard();
+      if (editable && !currentDialog && document.activeElement !== address) openKeyboard();
       if (!editable && document.activeElement === typing) typing.blur();
-      status.textContent = editable ? '入力欄を選択中 — キーボードが出ない場合は「⌨ 文字入力」をタップ' : '接続済み';
+      status.textContent = editable ? '入力欄を選択中 — キーボードが出ない場合は「文字入力」をタップ' : '接続済み';
     }
   }
 
@@ -160,7 +189,9 @@
 
   function updateTabButtons(count, disabled) {
     tabsButton.disabled = overlayTabs.disabled = disabled;
-    tabsButton.textContent = overlayTabs.textContent = 'タブ ' + count;
+    tabsButton.setAttribute('aria-label', 'タブ ' + count);
+    overlayTabs.setAttribute('aria-label', 'タブ ' + count);
+    tabCount.textContent = overlayTabCount.textContent = count;
   }
 
   function showBookmarks(open) {
@@ -172,7 +203,6 @@
   function updateBookmarkToggle() {
     var saved = bookmarks.some(function (bookmark) { return bookmark.url === currentUrl; });
     bookmarkToggle.disabled = !ready || restoring || !/^https?:\/\//i.test(currentUrl) || currentUrl.length > 4096;
-    bookmarkToggle.textContent = saved ? '★' : '☆';
     bookmarkToggle.setAttribute('aria-pressed', String(saved));
   }
 
@@ -335,6 +365,7 @@
     stopGesture();
     clearTapGesture();
     stopPageScroll();
+    if (currentDialog) hideDialog();
     if (channel.readyState < 2) channel.close();
     retry(message);
   }
@@ -670,7 +701,25 @@
   }
   typing.addEventListener('keydown', forwardKey);
   document.addEventListener('keydown', function (event) {
-    if (event.target === document.body) forwardKey(event);
+    if (!currentDialog && event.target === document.body) forwardKey(event);
+  });
+  dialogForm.addEventListener('submit', function (event) {
+    event.preventDefault();
+    answerDialog(true);
+  });
+  dialogCancel.addEventListener('click', function () { answerDialog(false); });
+  dialogForm.addEventListener('keydown', function (event) {
+    var key = event.key || legacyKeys[event.keyCode];
+    if (key === 'Escape') {
+      event.preventDefault();
+      answerDialog(dialogCancel.hidden);
+    } else if (key === 'Tab') {
+      var first = !dialogValue.hidden ? dialogValue : !dialogCancel.hidden ? dialogCancel : dialogOK;
+      if ((event.shiftKey && event.target === first) || (!event.shiftKey && event.target === dialogOK)) {
+        event.preventDefault();
+        (event.shiftKey ? dialogOK : first).focus();
+      }
+    }
   });
   keyboard.addEventListener('click', function () {
     if (!ready) return;
