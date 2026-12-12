@@ -120,22 +120,34 @@ test('renews a signed login cookie after restart and rejects it after a password
 
 test('resizes JPEGs and forwards navigation, taps, long press, scrolling and text over WebSocket', async (t) => {
   const events = [];
+  let slowResponse;
   const fixture = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/event') {
       events.push(url.searchParams.get('value'));
       return res.writeHead(204).end();
     }
+    if (url.pathname === '/slow') {
+      slowResponse = res;
+      return;
+    }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.end(`<!doctype html><meta charset="utf-8"><style>
       body { background: #edb; height: 1800px; margin: 0; }
       #field { position: absolute; left: 30px; top: 30px; width: 180px; height: 35px; }
       #next { position: absolute; top: 85px; left: 30px; }
-    </style><input id="field"><a id="next" href="/next">Next</a><output></output><script>
+      #slow { position: absolute; top: 120px; left: 30px; }
+    </style><input id="field"><a id="next" href="/next">Next</a><a id="slow" href="/slow">Slow</a><output></output><script>
       const field = document.querySelector('input');
       const output = document.querySelector('output');
       const report = (value) => fetch('/event?value=' + encodeURIComponent(value));
       field.addEventListener('click', () => report('clicked'));
+      let slowClicks = 0;
+      document.querySelector('#slow').addEventListener('click', () => {
+        document.title = 'Slow click ' + ++slowClicks;
+        report('slow click');
+      });
+      addEventListener('pageshow', () => report('loaded:' + location.pathname));
       field.addEventListener('input', () => {
         output.value = field.value;
         report(output.value);
@@ -193,6 +205,36 @@ test('resizes JPEGs and forwards navigation, taps, long press, scrolling and tex
   await until(() => messages.some((m) => m.url === target + '/next'), 'forward');
   send('resize', { width: 400, height: 500 });
   await until(() => frames.some((f) => jpegSize(f).join() === '800,1000'), 'rotated JPEG');
+
+  async function secondTap(x, y) {
+    const start = messages.length;
+    send('smart-zoom', { x, y });
+    send('key', { value: 'Home', ack: true });
+    await until(() => messages.slice(start).some((m) => m.type === 'input-ack'), 'smart zoom processed');
+    assert.ok(!messages.slice(start).some((m) => m.type === 'zoom-preview'));
+    return messages.slice(start);
+  }
+  const nextLoads = events.filter((event) => event === 'loaded:/next').length;
+  send('tap', { x: 60, y: 50, smartCandidate: true });
+  await until(() => events.filter((event) => event === 'clicked').length === 2, 'first tap before reload');
+  send('reload');
+  await until(() => events.filter((event) => event === 'loaded:/next').length > nextLoads, 'same-URL reload');
+  const afterReload = await secondTap(60, 50);
+  assert.equal(events.filter((event) => event === 'clicked').length, 2);
+  assert.ok(!afterReload.some((m) => m.editable));
+
+  send('tap', { x: 45, y: 130, smartCandidate: true });
+  try {
+    await until(() => slowResponse && events.includes('slow click'), 'navigation pending before commit');
+    const [whilePending] = await Promise.all([
+      secondTap(45, 130),
+      delay(150).then(() => slowResponse.writeHead(204).end()),
+    ]);
+    assert.equal(events.filter((event) => event === 'slow click').length, 1);
+    assert.ok(!whilePending.some((m) => m.tabs?.some((tab) => tab.title === 'Slow click 2')));
+  } finally {
+    if (slowResponse && !slowResponse.writableEnded) slowResponse.writeHead(204).end();
+  }
 });
 
 test('iPad-sized client logs in, draws the frame and sends canvas and keyboard input', async (t) => {
@@ -340,6 +382,7 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
     });
   });
   await page.locator('#keyboard').dispatchEvent('click');
+  assert.equal(await page.getByRole('button', { name: '⌨ 文字入力' }).getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('body').getAttribute('data-keyboard-refocused'), 'true');
   await page.keyboard.insertText('テスト');
   await page.waitForFunction(() => {
@@ -533,13 +576,250 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   assert.equal(closedBottom.scroll, 0);
 });
 
+test('double tap fits an article, falls back on blank space, and resets zoom in both viewer modes', async (t) => {
+  const motion = [], clicks = [];
+  const fixture = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/motion') {
+      motion.push(JSON.parse(url.searchParams.get('v')));
+      return res.writeHead(204).end();
+    }
+    if (url.pathname === '/click') {
+      clicks.push(Number(url.searchParams.get('x')));
+      return res.writeHead(204).end();
+    }
+    res.setHeader('Content-Type', 'text/html');
+    if (url.pathname === '/frame-content') {
+      return res.end(`<!doctype html><style>
+        body { margin: 0; }
+        article { position: absolute; left: 20px; top: 12px; width: 266px; height: 110px; }
+        button { position: absolute; left: 40px; top: 65px; }
+      </style><article><button>Frame action</button></article>
+      <script>addEventListener('click', (event) => fetch('/click?x=' + event.clientX, { mode: 'no-cors' }));</script>`);
+    }
+    res.end(`<!doctype html><style>
+      body { margin: 0; background: #cee5f5; height: 2400px; }
+      article { position: absolute; left: 280px; top: 180px; width: 380px; height: 260px; background: #192e42; }
+      .control { position: absolute; left: 50px; width: 40px; height: 24px; }
+      aside { position: absolute; top: 490px; width: 100px; height: 40px; }
+      section { position: absolute; height: 50px; }
+      iframe { position: absolute; left: 675px; width: 320px; height: 140px; border: 4px solid; }
+    </style><article><p><span>Reading column</span></p>
+      <button class="control" style="top:90px"><span>Go</span></button>
+      <div class="control" style="top:130px" role="button">Role</div>
+      <div class="control" style="top:170px" ondblclick="void 0">Handler</div>
+      <a class="control" style="top:210px" href="/other" onclick="event.preventDefault()">Link</a>
+    </article><aside style="left:230px">First block</aside><aside style="left:332px">Second block</aside>
+    <section style="top:540px;left:52px;width:920px">Wide column</section>
+    <section style="top:610px;left:27px;width:970px">Nearly full-width column</section>
+    <iframe style="top:100px" src="/frame-content"></iframe>
+    <iframe style="top:300px" sandbox="allow-scripts" src="/frame-content"></iframe><script>
+      document.body.onclick = () => {};
+      document.documentElement.ondblclick = () => {};
+      document.onclick = () => {};
+      const view = visualViewport;
+      function report() {
+        fetch('/motion?v=' + encodeURIComponent(JSON.stringify({
+          scale: view.scale, x: view.pageLeft, y: view.pageTop, height: innerHeight
+        })));
+      }
+      view.addEventListener('scroll', report);
+      view.addEventListener('resize', report);
+      addEventListener('resize', report);
+      addEventListener('click', (event) => fetch('/click?x=' + event.clientX));
+      report();
+    </script>`);
+  });
+  await new Promise((resolve) => fixture.listen(0, '127.0.0.1', resolve));
+  let app, viewer;
+  t.after(async () => {
+    await viewer?.close();
+    await app?.close();
+    await new Promise((resolve) => fixture.close(resolve));
+  });
+  app = await startServer({ port: 0, executablePath });
+  viewer = await chromium.launch({ executablePath, chromiumSandbox: true });
+  const page = await viewer.newPage({ viewport: { width: 1024, height: 768 }, hasTouch: true, userAgent: ios12 });
+  await page.goto('http://127.0.0.1:' + app.server.address().port);
+  await page.getByText('接続済み', { exact: true }).waitFor();
+  await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port);
+  await page.locator('#address').press('Enter');
+  await page.waitForFunction(() => {
+    const canvas = document.getElementById('frame');
+    return canvas.width === 1024 && canvas.getContext('2d').getImageData(20, 20, 1, 1).data[2] > 230 &&
+      canvas.getContext('2d').getImageData(350, 240, 1, 1).data[2] < 100;
+  });
+  const cdp = await page.context().newCDPSession(page);
+  async function tap(x, y) {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  }
+  async function doubleTap(x, y, check, label) {
+    const start = motion.length, clickStart = clicks.length;
+    await tap(x, y);
+    await tap(x, y);
+    await until(() => motion.slice(start).find(check), label)
+      .catch((error) => assert.fail(error.message + ': ' + JSON.stringify(motion.slice(start))));
+    await until(() => clicks.length > clickStart, 'initial click for ' + label);
+    assert.equal(clicks.length, clickStart + 1);
+  }
+  await tap(72, 60);
+  await until(() => clicks.includes(72), 'ordinary single tap');
+  for (const [x1, x2, y] of [[350, 350, 280], [389, 360, 280], [360, 389, 280],
+    [350, 350, 320], [350, 350, 360], [350, 350, 400], [323, 338, 510]]) {
+    const start = clicks.length;
+    await tap(x1, y);
+    await tap(x2, y);
+    await until(() => clicks.length >= start + 2, 'both taps at ' + [x1, x2, y].join(','));
+    assert.deepEqual(clicks.slice(start).sort((a, b) => a - b), [x1, x2].sort((a, b) => a - b));
+  }
+  const fit = (1024 - 24) / 380;
+  await doubleTap(350, 240, (event) => Math.abs(event.scale - fit) < 0.01 &&
+    Math.abs(event.x - (470 - 512 / fit)) < 2 && Math.abs(event.y - (240 - 240 / fit)) < 2, 'fit article');
+  await doubleTap(350, 240, (event) => event.scale === 1, 'reset in toolbar mode');
+
+  await page.getByRole('button', { name: '全画面モード' }).tap();
+  const fullScreen = await until(() => motion.at(-1)?.height === 768 && motion.at(-1), 'full screen resize');
+  await page.waitForFunction(() => document.getElementById('frame').height === 768);
+  await doubleTap(420, 70, (event) => event.scale === 2 && Math.abs(event.x - 164) < 2 &&
+    Math.abs(event.y - (fullScreen.y + 35)) < 2, 'center fallback in overlay mode');
+  await doubleTap(420, 70, (event) => event.scale === 1, 'reset in overlay mode');
+  const wideFit = (1024 - 24) / 920;
+  await doubleTap(420, 560, (event) => Math.abs(event.scale - wideFit) < 0.001 &&
+    Math.abs(event.x - (512 - 512 / wideFit)) < 2, 'exact fit below 1.5× for a wide column');
+  await doubleTap(420, 560, (event) => event.scale === 1, 'reset after wide fit');
+  await doubleTap(420, 630, (event) => event.scale === 2 && Math.abs(event.x - 164) < 2,
+    'tap-centered fallback instead of a barely perceptible fit');
+  await doubleTap(420, 630, (event) => event.scale === 1, 'reset after nearly full-width fallback');
+  const clickStart = clicks.length;
+  await tap(760, 192);
+  await tap(760, 192);
+  await until(() => clicks.length === clickStart + 2, 'both clicks reach a same-origin iframe control');
+  const frameFit = (1024 - 24) / 266;
+  await doubleTap(730, 145, (event) => Math.abs(event.scale - frameFit) < 0.01 &&
+    Math.abs(event.x - (832 - 512 / frameFit)) < 2, 'fit and center a same-origin iframe column');
+  await doubleTap(730, 145, (event) => event.scale === 1, 'reset after same-origin iframe zoom');
+  await doubleTap(730, 345, (event) => event.scale === 2 && Math.abs(event.x - 474) < 2,
+    'tap-centered fallback in a cross-origin iframe');
+});
+
+test('overlay fills the viewport, navigates history, scrolls vertically, and survives reload', async (t) => {
+  const positions = [], keys = [];
+  const fixture = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname === '/position') {
+      positions.push(JSON.parse(url.searchParams.get('v')));
+      return res.writeHead(204).end();
+    }
+    if (url.pathname === '/key') {
+      keys.push(url.searchParams.get('v'));
+      return res.writeHead(204).end();
+    }
+    res.setHeader('Content-Type', 'text/html');
+    res.end(`<!doctype html><style>body { margin:0; height:4000px; }</style><script>
+      const report = () => fetch('/position?v=' + encodeURIComponent(JSON.stringify({
+        y: scrollY, width: innerWidth, height: innerHeight, path: location.pathname
+      })));
+      for (const event of ['pageshow', 'resize', 'scroll']) addEventListener(event, report);
+      addEventListener('keydown', (event) => {
+        event.preventDefault();
+        fetch('/key?v=' + encodeURIComponent(event.key));
+      });
+    </script>`);
+  });
+  await new Promise((resolve) => fixture.listen(0, '127.0.0.1', resolve));
+  let app, viewer;
+  t.after(async () => {
+    await viewer?.close();
+    await app?.close();
+    await new Promise((resolve) => fixture.close(resolve));
+  });
+  app = await startServer({ port: 0, executablePath });
+  viewer = await chromium.launch({ executablePath, chromiumSandbox: true });
+  const page = await viewer.newPage({ viewport: { width: 1024, height: 768 }, hasTouch: true, userAgent: ios12 });
+  async function assertBottomRow(width, height) {
+    let lastRight = 0;
+    for (const direction of ['left', 'right', 'up', 'down']) {
+      const { x, y, width: buttonWidth, height: buttonHeight } = await page.locator('#overlay-' + direction).boundingBox();
+      assert.ok(x >= lastRight);
+      assert.ok(buttonWidth >= width / 5 && buttonHeight >= 120);
+      assert.equal(y + buttonHeight, height);
+      lastRight = x + buttonWidth;
+    }
+  }
+  await page.goto('http://127.0.0.1:' + app.server.address().port);
+  await page.getByText('接続済み', { exact: true }).waitFor();
+  for (const path of ['/first', '/second']) {
+    await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port + path);
+    await page.locator('#address').press('Enter');
+    await until(() => positions.at(-1)?.path === path, 'remote page ' + path);
+  }
+  await page.getByRole('button', { name: '全画面モード' }).tap();
+  await page.locator('#toolbar').waitFor({ state: 'hidden' });
+  await until(() => positions.find((value) => value.width === 1024 && value.height === 768), 'full remote landscape viewport');
+  await assertBottomRow(1024, 768);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'overlay-exit');
+  await page.locator('#frame').tap();
+  await page.keyboard.press('ArrowRight');
+  await until(() => keys.includes('ArrowRight'), 'right arrow forwarded after tapping the canvas');
+  await page.locator('#overlay-left').tap();
+  await page.waitForFunction(() => document.getElementById('address').value.endsWith('/first'));
+  await page.locator('#overlay-left').focus();
+  await page.locator('#frame').tap();
+  await page.keyboard.press('ArrowUp');
+  await until(() => keys.includes('ArrowUp'), 'up arrow forwarded after leaving the overlay back button');
+  await page.locator('#overlay-right').tap();
+  await page.waitForFunction(() => document.getElementById('address').value.endsWith('/second'));
+  await page.locator('#overlay-right').focus();
+  await page.locator('#frame').click();
+  await page.keyboard.press('ArrowDown');
+  await until(() => keys.includes('ArrowDown'), 'down arrow forwarded after leaving the overlay forward button');
+  await page.locator('#overlay-down').tap();
+  await until(() => positions.find((value) => value.y === Math.round(768 * 0.85)), 'vertical step down');
+  await page.locator('#overlay-up').tap();
+  await until(() => positions.at(-1).y === 0, 'vertical step up');
+
+  const cdp = await page.context().newCDPSession(page);
+  for (const [side, edge] of [['down', 4000 - 768], ['up', 0]]) {
+    const box = await page.locator('#overlay-' + side).boundingBox();
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+    });
+    try {
+      await until(() => positions.at(-1).y === edge, 'vertical jump ' + side);
+    } finally {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    }
+  }
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await until(() => positions.find((value) => value.width === 768 && value.height === 1024), 'full remote portrait viewport');
+  await assertBottomRow(768, 1024);
+  await page.reload();
+  await page.locator('#overlay-controls').waitFor();
+  await page.locator('#toolbar').waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'ツールバーを表示' }).tap();
+  await page.locator('#toolbar').waitFor();
+  await until(() => positions.at(-1).width === 768 && positions.at(-1).height < 1024, 'remote viewport restored below toolbar');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'overlay-enter');
+  await page.locator('#frame').click();
+  await page.keyboard.press('ArrowLeft');
+  await until(() => keys.includes('ArrowLeft'), 'left arrow forwarded after clicking the canvas');
+});
+
 test('automatically reconnects after server restart, restores both tabs, and redirects on authentication failure', async (t) => {
   const dataDir = await mkdtemp(path.join(homedir(), '.retrobrowse-test-'));
   const firstTabWidths = [];
+  const siteCookies = [], siteStorageValues = [];
   const fixture = http.createServer((req, res) => {
     if (req.url.startsWith('/viewport?')) {
-      firstTabWidths.push(Number(new URL(req.url, 'http://localhost').searchParams.get('width')));
+      const { searchParams } = new URL(req.url, 'http://localhost');
+      firstTabWidths.push(Number(searchParams.get('width')));
+      siteStorageValues.push(searchParams.get('stored'));
       return res.writeHead(204).end();
+    }
+    if (req.url === '/') {
+      siteCookies.push(req.headers.cookie || '');
+      if (siteCookies.length === 1) res.setHeader('Set-Cookie', 'site_session=kept; HttpOnly; Path=/');
     }
     res.setHeader('Content-Type', 'text/html');
     res.end(req.url === '/second'
@@ -547,7 +827,8 @@ test('automatically reconnects after server restart, restores both tabs, and red
         '<a href="/oversized#' + 'x'.repeat(4096) + '" target="_blank">Oversized tab</a>'
       : '<title>First tab</title><style>body { background: #ff0000; }</style>' +
         '<a href="/second" target="_blank">Second tab</a>' +
-        (req.url === '/' ? '<script>fetch("/viewport?width=" + innerWidth)</script>' : ''));
+        (req.url === '/' ? '<script>fetch("/viewport?width=" + innerWidth + "&stored=" + localStorage.getItem("site"));' +
+          'localStorage.setItem("site", "kept");</script>' : ''));
   });
   await new Promise((resolve) => fixture.listen(0, '127.0.0.1', resolve));
   let app, viewer;
@@ -604,6 +885,8 @@ test('automatically reconnects after server restart, restores both tabs, and red
   });
   await until(() => firstTabWidths.length === 2, 'restored background tab initial viewport');
   assert.deepEqual(firstTabWidths, [768, 768]);
+  assert.deepEqual(siteCookies, ['', 'site_session=kept']);
+  assert.deepEqual(siteStorageValues, ['null', 'kept']);
 
   const otherViewer = await context.newPage();
   await otherViewer.goto('http://127.0.0.1:' + port);

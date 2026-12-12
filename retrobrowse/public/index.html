@@ -15,8 +15,15 @@
     <canvas id="frame" aria-label="ページ画像"></canvas>
     <textarea id="typing" aria-label="サイトへの入力" tabindex="-1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
     <p id="welcome">RetroBrowse — URL を入力するか、ブックマークを開いてください。</p>
+    <div id="overlay-controls" role="group" aria-label="全画面ブラウザ操作" hidden>
+      <button type="button" id="overlay-left" class="overlay-arrow" aria-label="戻る">←</button>
+      <button type="button" id="overlay-right" class="overlay-arrow" aria-label="進む">→</button>
+      <button type="button" id="overlay-up" class="overlay-arrow page-scroll" data-direction="-1" aria-label="ページを上にスクロール">↑</button>
+      <button type="button" id="overlay-down" class="overlay-arrow page-scroll" data-direction="1" aria-label="ページを下にスクロール">↓</button>
+      <button type="button" id="overlay-exit" aria-label="ツールバーを表示" title="ツールバーを表示">☰</button>
+    </div>
   </main>
-  <footer>
+  <footer id="toolbar">
     <form id="navigation">
       <button type="button" id="back" aria-label="戻る">←</button>
       <button type="button" id="forward" aria-label="進む">→</button>
@@ -26,10 +33,11 @@
       <button type="submit">開く</button>
       <button type="button" id="bookmark-toggle" aria-label="このページをブックマーク" aria-pressed="false" disabled>☆</button>
       <button type="button" id="bookmarks-button" aria-expanded="false" aria-controls="bookmarks-panel" disabled>ブックマーク</button>
-      <button type="button" id="keyboard" aria-pressed="false" title="サイトへの入力">入力</button>
+      <button type="button" id="keyboard" aria-pressed="false" title="サイトの入力欄に文字を入力">⌨ 文字入力</button>
       <button type="button" id="tabs-button" aria-expanded="false" aria-controls="tab-list" disabled>タブ 0</button>
-      <button type="button" class="page-scroll" id="scroll-up" aria-label="ページを上にスクロール">↑</button>
-      <button type="button" class="page-scroll" id="scroll-down" aria-label="ページを下にスクロール">↓</button>
+      <button type="button" class="page-scroll" id="scroll-up" data-direction="-1" aria-label="ページを上にスクロール">↑</button>
+      <button type="button" class="page-scroll" id="scroll-down" data-direction="1" aria-label="ページを下にスクロール">↓</button>
+      <button type="button" id="overlay-enter" aria-label="全画面モード" title="全画面モード">全画面</button>
     </form>
     <div class="connection">
       <span id="status" role="status">接続中…</span>

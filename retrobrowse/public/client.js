@@ -7,6 +7,10 @@
   var context = canvas.getContext('2d');
   var typing = document.getElementById('typing');
   var keyboard = document.getElementById('keyboard');
+  var toolbar = document.getElementById('toolbar');
+  var overlay = document.getElementById('overlay-controls');
+  var overlayEnter = document.getElementById('overlay-enter');
+  var overlayExit = document.getElementById('overlay-exit');
   var reconnect = document.getElementById('reconnect');
   var welcome = document.getElementById('welcome');
   var status = document.getElementById('status');
@@ -26,6 +30,7 @@
   var resizeTimer, gesture, pressTimer, composing = false, editable = false, lastTouch = 0;
   var scrollTimer;
   var pageScale = 1;
+  var lastTap, zoomPreview;
   var inputQueue = [], inputInFlight = false;
   var caretMarker = '\u200b';
   var keys = [
@@ -102,6 +107,7 @@
   }
 
   function resize() {
+    lastTap = null;
     document.body.style.height = window.innerHeight + 'px';
     send('resize', { width: screen.clientWidth, height: screen.clientHeight });
   }
@@ -125,6 +131,7 @@
   function applyState(state) {
     var showWelcome = state.welcome && welcome.hidden;
     welcome.hidden = !state.welcome;
+    if (currentUrl !== state.url || pageScale !== (state.scale || 1)) clearZoomPreview();
     currentUrl = state.url;
     pageScale = state.scale || 1;
     updateBookmarkToggle();
@@ -139,7 +146,7 @@
       keyboard.setAttribute('aria-pressed', String(editable));
       if (editable && document.activeElement !== address) openKeyboard();
       if (!editable && document.activeElement === typing) typing.blur();
-      status.textContent = editable ? '入力欄を選択中 — キーボードが出ない場合は「入力」をタップ' : '接続済み';
+      status.textContent = editable ? '入力欄を選択中 — キーボードが出ない場合は「⌨ 文字入力」をタップ' : '接続済み';
     }
   }
 
@@ -234,6 +241,7 @@
       pendingFrame = null;
       frameWidth = 0;
       stopGesture();
+      clearTapGesture();
       stopPageScroll();
       welcome.hidden = true;
       context.clearRect(0, 0, canvas.width, canvas.height);
@@ -318,6 +326,7 @@
     clearTimeout(pingTimer);
     pingTimer = null;
     stopGesture();
+    clearTapGesture();
     stopPageScroll();
     if (channel.readyState < 2) channel.close();
     retry(message);
@@ -419,6 +428,8 @@
       } else if (msg.type === 'state') {
         latestState = msg;
         if (!restoring && msg.tab === activeTab) applyState(msg);
+      } else if (msg.type === 'zoom-preview') {
+        if (!restoring && msg.tab === activeTab && !gesture) previewZoom(msg);
       } else if (msg.type === 'pong') {
         clearTimeout(pingTimer);
         pingTimer = null;
@@ -447,6 +458,45 @@
     clearTimeout(pressTimer);
     if (gesture && gesture.pinch) canvas.style.transform = '';
     gesture = null;
+  }
+
+  function clearZoomPreview() {
+    if (!zoomPreview) return;
+    clearTimeout(zoomPreview);
+    zoomPreview = null;
+    canvas.style.transform = '';
+  }
+
+  function clearTapGesture() {
+    lastTap = null;
+    clearZoomPreview();
+  }
+
+  function previewZoom(msg) {
+    clearZoomPreview();
+    var bounds = screen.getBoundingClientRect();
+    var x = msg.x * bounds.width / frameWidth;
+    var y = msg.y * bounds.height / frameHeight;
+    var destX = msg.destX * bounds.width / frameWidth;
+    var factor = msg.factor;
+    var left = destX - x * factor;
+    if (factor > 1) left = Math.max(bounds.width * (1 - factor), Math.min(0, left));
+    canvas.style.transformOrigin = x + 'px ' + y + 'px';
+    canvas.style.transform = 'translateX(' + (left + x * (factor - 1)) + 'px) scale(' + factor + ')';
+    zoomPreview = setTimeout(clearZoomPreview, 450);
+  }
+
+  function finishTap(tap) {
+    var now = Date.now();
+    var dx = lastTap ? tap.clientX - lastTap.x : 0;
+    var dy = lastTap ? tap.clientY - lastTap.y : 0;
+    if (lastTap && now - lastTap.time <= 300 && dx * dx + dy * dy <= 30 * 30) {
+      lastTap = null;
+      queueInput('smart-zoom', { x: tap.x, y: tap.y });
+    } else {
+      lastTap = { x: tap.clientX, y: tap.clientY, time: now };
+      queueInput('tap', { x: tap.x, y: tap.y, smartCandidate: true });
+    }
   }
 
   function pinchCenter(touches) {
@@ -480,23 +530,38 @@
     scrollTimer = null;
   }
 
+  function blurOverlayButton() {
+    var focused = document.activeElement;
+    if (focused === overlayEnter || overlay.contains(focused)) focused.blur();
+  }
+
   canvas.addEventListener('touchstart', function (event) {
     // iOS 12 does not support touch-action: none for drag gestures.
     event.preventDefault();
+    blurOverlayButton();
+    clearZoomPreview();
     lastTouch = Date.now();
     stopGesture();
     if (!frameWidth || !ready || restoring) return;
     if (event.touches.length === 2) {
+      lastTap = null;
       var center = pinchCenter(event.touches);
       var bounds = screen.getBoundingClientRect();
       canvas.style.transformOrigin = (center.clientX - bounds.left) + 'px ' + (center.clientY - bounds.top) + 'px';
       gesture = { pinch: true, start: center, end: center, factor: 1, scale: pageScale, distance: pinchDistance(event.touches) };
       return;
     }
-    if (event.touches.length !== 1) return;
-    var pos = point(event.touches[0]);
+    if (event.touches.length !== 1) {
+      lastTap = null;
+      return;
+    }
+    var touch = event.touches[0];
+    var pos = point(touch);
+    pos.clientX = touch.clientX;
+    pos.clientY = touch.clientY;
     gesture = { start: pos, last: pos, dragged: false };
     pressTimer = setTimeout(function () {
+      lastTap = null;
       queueInput('longpress', pos);
       gesture.pressed = true;
     }, 550);
@@ -514,6 +579,7 @@
     var next = point(event.touches[0]);
     if (!gesture.dragged && Math.abs(gesture.start.x - next.x) + Math.abs(gesture.start.y - next.y) < 8) return;
     clearTimeout(pressTimer);
+    lastTap = null;
     gesture.dragged = true;
     send('scroll', { tab: activeTab, x: next.x, y: next.y, dx: gesture.last.x - next.x, dy: gesture.last.y - next.y });
     gesture.last = next;
@@ -528,14 +594,20 @@
       if (gesture.factor !== 1 || origin.x !== dest.x || origin.y !== dest.y) {
         queueInput('pinch', { originX: origin.x, originY: origin.y, x: dest.x, y: dest.y, factor: gesture.factor });
       }
-    } else if (gesture && !gesture.dragged && !gesture.pressed) queueInput('tap', gesture.start);
+    } else if (gesture && !gesture.dragged && !gesture.pressed) finishTap(gesture.start);
     stopGesture();
   }, { passive: false });
-  canvas.addEventListener('touchcancel', stopGesture);
+  canvas.addEventListener('touchcancel', function () {
+    stopGesture();
+    clearTapGesture();
+  });
   ['gesturestart', 'gesturechange'].forEach(function (type) {
     document.addEventListener(type, function (event) { event.preventDefault(); }, { passive: false });
   });
-  canvas.addEventListener('mousedown', function (event) { event.preventDefault(); });
+  canvas.addEventListener('mousedown', function (event) {
+    event.preventDefault();
+    blurOverlayButton();
+  });
   canvas.addEventListener('click', function (event) {
     if (!frameWidth || Date.now() - lastTouch <= 500) return;
     var pos = point(event);
@@ -618,12 +690,18 @@
     queueInput('navigate', { value: address.value });
     address.blur();
   });
-  ['back', 'forward', 'reload'].forEach(function (action) {
-    document.getElementById(action).addEventListener('click', function () { queueInput(action); });
+  [['back', 'overlay-left'], ['forward', 'overlay-right'], ['reload']].forEach(function (ids) {
+    ids.forEach(function (id) {
+      document.getElementById(id).addEventListener('click', function () { queueInput(ids[0]); });
+    });
   });
-  ['scroll-up', 'scroll-down'].forEach(function (id, index) {
-    var button = document.getElementById(id);
-    function scroll(edge) { queueInput('page-scroll', { direction: index ? 1 : -1, edge: edge }); }
+  Array.prototype.forEach.call(document.querySelectorAll('.page-scroll'), function (button) {
+    function scroll(edge) {
+      queueInput('page-scroll', {
+        direction: Number(button.getAttribute('data-direction')),
+        edge: edge
+      });
+    }
     function start() {
       stopPageScroll();
       scrollTimer = setTimeout(function () {
@@ -647,11 +725,27 @@
   });
   window.addEventListener('mouseup', stopPageScroll);
   window.addEventListener('blur', stopPageScroll);
+  function setOverlay(enabled) {
+    stopPageScroll();
+    showTabs(false);
+    showBookmarks(false);
+    toolbar.hidden = enabled;
+    overlay.hidden = !enabled;
+    resize();
+  }
+  function toggleOverlay(enabled) {
+    setOverlay(enabled);
+    try { window.localStorage.setItem('retrobrowse.overlay', enabled ? '1' : '0'); } catch (error) {}
+    (enabled ? overlayExit : overlayEnter).focus();
+  }
+  overlayEnter.addEventListener('click', function () { toggleOverlay(true); });
+  overlayExit.addEventListener('click', function () { toggleOverlay(false); });
   reconnect.addEventListener('click', connect);
   window.addEventListener('resize', scheduleResize);
   window.addEventListener('orientationchange', scheduleResize);
   window.addEventListener('pageshow', resume);
   window.addEventListener('online', resume);
   document.addEventListener('visibilitychange', resume);
+  try { setOverlay(window.localStorage.getItem('retrobrowse.overlay') === '1'); } catch (error) {}
   connect();
 }());

@@ -37,7 +37,7 @@ function restoreUrl(value) {
   return null;
 }
 
-async function runSession(ws, dpr, launch, bookmarks) {
+async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
   let browser, context, active, viewport, frame, stream, pendingResize = false;
   let state = '', tabState = '', nextTabId = 0, activation = 0, queue = Promise.resolve(), queued = 0, closed = false;
   let dialogId = 0, pendingDialog;
@@ -48,11 +48,15 @@ async function runSession(ws, dpr, launch, bookmarks) {
   const send = (msg) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   };
-  const close = async () => {
-    closed = true;
-    if (browser) await browser.close().catch(() => {});
-  };
-  ws.once('close', close);
+  let checkpoint, storageTimer;
+  function saveSiteStorage() {
+    if (checkpoint || !context) return checkpoint;
+    checkpoint = context.storageState().then(siteStorage.save).catch(() => {
+      if (browser?.isConnected()) console.error('RetroBrowse could not save remote site storage.');
+    }).finally(() => { checkpoint = null; });
+    return checkpoint;
+  }
+  ws.once('close', () => { closed = true; });
   const disconnected = new Promise((resolve) => ws.once('close', resolve));
 
   function updateTabs() {
@@ -97,9 +101,15 @@ async function runSession(ws, dpr, launch, bookmarks) {
     }
     const tab = {
       id: ++nextTabId, page, title: '', opener: restoring ? undefined : active, fresh: !active, scale: 1, zoomChange: 0,
+      navigation: 0,
     };
     tabs.set(tab.id, tab);
     tab.cdp = context.newCDPSession(page).then(async (session) => {
+      const { frameTree } = await session.send('Page.getFrameTree');
+      session.on('Page.frameStartedNavigating', ({ frameId }) => {
+        if (frameId === frameTree.frame.id) markNavigation(tab);
+      });
+      await session.send('Page.enable');
       await session.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
       return session;
     }).catch(() => null);
@@ -111,6 +121,7 @@ async function runSession(ws, dpr, launch, bookmarks) {
     page.on('dialog', (dialog) => relayDialog(tab, dialog));
     page.on('framenavigated', (remoteFrame) => {
       if (remoteFrame === page.mainFrame()) {
+        markNavigation(tab);
         tab.title = '';
         if (page.url() !== 'about:blank') tab.fresh = false;
         tab.restoredUrl = undefined;
@@ -328,6 +339,107 @@ async function runSession(ws, dpr, launch, bookmarks) {
     const y = clamp(msg.y, viewport.height / 2, 0, viewport.height - 1);
     const originX = clamp(msg.originX, x, 0, viewport.width - 1);
     const originY = clamp(msg.originY, y, 0, viewport.height - 1);
+    await zoom(tab, cdp, before, scale, { originX, originY, x, y });
+  }
+
+  function clearSmartTap(tab) {
+    const first = tab.smartTap;
+    tab.smartTap = null;
+    if (first?.target) void first.target.dispose().catch(() => {});
+  }
+
+  function markNavigation(tab) {
+    tab.navigation++;
+    clearSmartTap(tab);
+  }
+
+  function smartTarget(page, x, y) {
+    return page.evaluateHandle(({ x, y }) => {
+      const view = window.visualViewport;
+      x += view?.offsetLeft || 0;
+      y += view?.offsetTop || 0;
+      let owner = document, left = 0, scale = 1, hit;
+      while (true) {
+        hit = owner.elementFromPoint(x, y);
+        while (hit?.shadowRoot) {
+          const inner = hit.shadowRoot.elementFromPoint(x, y);
+          if (!inner || inner === hit) break;
+          hit = inner;
+        }
+        if (hit?.localName !== 'iframe') break;
+        const child = hit.contentDocument;
+        if (!child) return { hit };
+        const bounds = hit.getBoundingClientRect();
+        const style = getComputedStyle(hit);
+        const sx = bounds.width / hit.offsetWidth, sy = bounds.height / hit.offsetHeight;
+        if (!(sx > 0 && sy > 0)) return { hit };
+        const insetX = hit.clientLeft + parseFloat(style.paddingLeft);
+        const insetY = hit.clientTop + parseFloat(style.paddingTop);
+        left += (bounds.left + insetX * sx) * scale;
+        scale *= sx;
+        x = (x - bounds.left) / sx - insetX;
+        y = (y - bounds.top) / sy - insetY;
+        if (x < 0 || y < 0 || x >= child.documentElement?.clientWidth || y >= child.documentElement?.clientHeight) return { hit };
+        owner = child;
+      }
+      let block = null;
+      for (let el = hit; el; el = el.assignedSlot || el.parentElement || el.getRootNode().host) {
+        const root = el === owner.body || el === owner.documentElement;
+        const hasHandler = !root && (typeof el.onclick === 'function' || typeof el.ondblclick === 'function' ||
+          el.hasAttribute('onclick') || el.hasAttribute('ondblclick'));
+        if (el.matches('a[href], area[href], button, input, select, textarea, label, summary, audio[controls], video[controls], ' +
+          '[role~="button"], [role~="link"], [role~="checkbox"], [role~="radio"], [role~="switch"], [role~="tab"], [role~="menuitem"]') ||
+          el.isContentEditable || hasHandler) return { hit, interactive: true };
+        if (block || root) continue;
+        const display = getComputedStyle(el).display;
+        if ((display === 'inline' && !/^(img|svg|canvas|video)$/.test(el.localName)) || display === 'contents') continue;
+        const bounds = el.getBoundingClientRect();
+        if (bounds.width >= 32 && bounds.height >= 12) block = el;
+      }
+      return { hit, block, left, scale };
+    }, { x, y }).catch(() => null);
+  }
+
+  async function smartZoom(tab, msg, point) {
+    const { page } = tab;
+    const first = tab.smartTap;
+    if (!first) return;
+    tab.smartTap = null;
+    const samePage = () => tab === active && !closed && first.navigation === tab.navigation && first.url === page.url();
+    const second = first.target && samePage() && await smartTarget(page, point.x, point.y);
+    let target;
+    try {
+      if (second) target = await first.target.evaluate((a, b) => {
+        if (a.interactive || b.interactive || !a.hit || !b.hit ||
+          (a.hit !== b.hit && (!a.block || a.block !== b.block))) return null;
+        const bounds = b.block?.getBoundingClientRect();
+        return bounds ? {
+          width: bounds.width * b.scale,
+          center: b.left + (bounds.left + bounds.width / 2) * b.scale,
+        } : {};
+      }, second).catch(() => null);
+    } finally {
+      if (first.target) void first.target.dispose().catch(() => {});
+      if (second) void second.dispose().catch(() => {});
+    }
+    if (!samePage()) return;
+    const cdp = target && await tab.cdp;
+    if (!samePage()) return;
+    if (!cdp) return page.touchscreen.tap(point.x, point.y);
+    const before = (await cdp.send('Page.getLayoutMetrics')).cssVisualViewport;
+    if (!samePage()) return;
+    const x = clamp(msg.x, 0, 0, viewport.width - 1);
+    const y = clamp(msg.y, 0, 0, viewport.height - 1);
+    const fit = target.width >= 32 ? (before.clientWidth - 24) / target.width : 0;
+    const fits = fit > 1.05;
+    const scale = before.scale > 1 ? 1 : fits ? Math.min(fit, 4) : 2;
+    const originX = scale > 1 && fits ? target.center : x;
+    const destX = scale > 1 ? viewport.width / 2 : x;
+    send({ type: 'zoom-preview', tab: tab.id, x: originX, y, destX, factor: scale / before.scale });
+    await zoom(tab, cdp, before, scale, { originX, originY: y, x: destX, y });
+  }
+
+  async function zoom(tab, cdp, before, scale, { originX, originY, x, y }) {
     tab.zoomChange++;
     if (scale !== before.scale) await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: scale });
     const { cssVisualViewport: after, cssLayoutViewport: layout } = await cdp.send('Page.getLayoutMetrics');
@@ -442,6 +554,7 @@ async function runSession(ws, dpr, launch, bookmarks) {
       case 'forward': await page.goForward({ waitUntil: 'commit' }); break;
       case 'reload': await page.reload({ waitUntil: 'commit' }); break;
       case 'tap': {
+        clearSmartTap(tab);
         const { x, y } = point();
         if (msg.button === 'middle') await page.mouse.click(x, y, { button: 'middle' });
         else if (msg.newTab === true) {
@@ -452,7 +565,15 @@ async function runSession(ws, dpr, launch, bookmarks) {
           } finally {
             await page.keyboard.up(modifier);
           }
-        } else await page.touchscreen.tap(x, y);
+        } else {
+          if (msg.smartCandidate === true) {
+            const navigation = tab.navigation, url = page.url();
+            const target = await smartTarget(page, x, y);
+            tab.smartTap = { navigation, url, target };
+            if (tab.navigation !== navigation || page.url() !== url) clearSmartTap(tab);
+          }
+          await page.touchscreen.tap(x, y);
+        }
         break;
       }
       case 'longpress': {
@@ -468,6 +589,7 @@ async function runSession(ws, dpr, launch, bookmarks) {
         break;
       }
       case 'pinch': await pinch(tab, msg); break;
+      case 'smart-zoom': await smartZoom(tab, msg, point()); break;
       case 'page-scroll': {
         if (msg.direction !== -1 && msg.direction !== 1) return;
         const jump = msg.edge === true;
@@ -524,6 +646,7 @@ async function runSession(ws, dpr, launch, bookmarks) {
     viewport = { width: 1024, height: 768 };
     context = await browser.newContext({
       viewport,
+      storageState: siteStorage.initial,
       deviceScaleFactor: dpr,
       isMobile: false,
       hasTouch: true,
@@ -531,6 +654,9 @@ async function runSession(ws, dpr, launch, bookmarks) {
         '(KHTML, like Gecko) Version/18.6 Safari/605.1.15',
       acceptDownloads: false,
     });
+    storageTimer = setInterval(() => {
+      if (!pendingDialog) saveSiteStorage();
+    }, 2000);
     context.on('page', adopt);
     await context.newPage();
     if (closed) return;
@@ -573,7 +699,12 @@ async function runSession(ws, dpr, launch, bookmarks) {
     send({ type: 'error', message: 'Chromium を起動できませんでした。サーバーの設定を確認してください。' });
     ws.close(1011);
   } finally {
-    await close();
+    closed = true;
+    clearInterval(storageTimer);
+    if (pendingDialog) await pendingDialog.dialog.dismiss().catch(() => {});
+    await checkpoint;
+    await saveSiteStorage();
+    if (browser) await browser.close().catch(() => {});
     await stream;
   }
 }

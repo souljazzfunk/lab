@@ -9,7 +9,7 @@ RUN npm ci --omit=dev \
     && apt-get install -y --no-install-recommends fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/*
 
-COPY server.js session.js ./
+COPY server.js session.js site-storage.js ./
 COPY public/ public/
 
 RUN mkdir -m 700 /data && chown node:node /data
