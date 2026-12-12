@@ -595,8 +595,16 @@ test('overlay fills the viewport, navigates history, scrolls vertically, and sur
   await until(() => keys.includes('ArrowRight'), 'right arrow forwarded after tapping the canvas');
   await page.locator('#overlay-left').tap();
   await page.waitForFunction(() => document.getElementById('address').value.endsWith('/first'));
+  await page.locator('#overlay-left').focus();
+  await page.locator('#frame').tap();
+  await page.keyboard.press('ArrowUp');
+  await until(() => keys.includes('ArrowUp'), 'up arrow forwarded after leaving the overlay back button');
   await page.locator('#overlay-right').tap();
   await page.waitForFunction(() => document.getElementById('address').value.endsWith('/second'));
+  await page.locator('#overlay-right').focus();
+  await page.locator('#frame').click();
+  await page.keyboard.press('ArrowDown');
+  await until(() => keys.includes('ArrowDown'), 'down arrow forwarded after leaving the overlay forward button');
   await page.locator('#overlay-down').tap();
   await until(() => positions.find((value) => value.y === Math.round(768 * 0.85)), 'vertical step down');
   await page.locator('#overlay-up').tap();

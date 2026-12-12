@@ -486,7 +486,7 @@
 
   function blurOverlayButton() {
     var focused = document.activeElement;
-    if (focused === overlayEnter || focused === overlayExit) focused.blur();
+    if (focused === overlayEnter || overlay.contains(focused)) focused.blur();
   }
 
   canvas.addEventListener('touchstart', function (event) {
