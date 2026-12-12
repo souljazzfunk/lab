@@ -15,6 +15,7 @@
   var welcome = document.getElementById('welcome');
   var status = document.getElementById('status');
   var tabsButton = document.getElementById('tabs-button');
+  var overlayTabs = document.getElementById('overlay-tabs');
   var tabList = document.getElementById('tab-list');
   var bookmarkToggle = document.getElementById('bookmark-toggle');
   var bookmarksButton = document.getElementById('bookmarks-button');
@@ -154,6 +155,12 @@
     if (open) showBookmarks(false);
     tabList.hidden = !open;
     tabsButton.setAttribute('aria-expanded', String(open));
+    overlayTabs.setAttribute('aria-expanded', String(open));
+  }
+
+  function updateTabButtons(count, disabled) {
+    tabsButton.disabled = overlayTabs.disabled = disabled;
+    tabsButton.textContent = overlayTabs.textContent = 'タブ ' + count;
   }
 
   function showBookmarks(open) {
@@ -251,8 +258,7 @@
       keyboard.setAttribute('aria-pressed', 'false');
       if (ready && !restoring) status.textContent = '接続済み';
     }
-    tabsButton.disabled = restoring || !message.tabs.length;
-    tabsButton.textContent = 'タブ ' + message.tabs.length;
+    updateTabButtons(message.tabs.length, restoring || !message.tabs.length);
     tabList.textContent = '';
     message.tabs.forEach(function (tab) {
       var row = document.createElement('div');
@@ -313,6 +319,7 @@
     showBookmarks(false);
     reconnect.hidden = false;
     tabsButton.disabled = true;
+    overlayTabs.disabled = true;
     showTabs(false);
     status.textContent = '再接続中…' + (message ? ' ' + message : '');
     retryTimer = setTimeout(connect, retryDelay);
@@ -357,8 +364,7 @@
     pageScale = 1;
     currentUrl = '';
     updateBookmarkToggle();
-    tabsButton.disabled = true;
-    tabsButton.textContent = 'タブ 0';
+    updateTabButtons(0, true);
     tabList.textContent = '';
     showTabs(false);
     editable = false;
@@ -672,6 +678,7 @@
     openKeyboard();
   });
   tabsButton.addEventListener('click', function () { showTabs(tabList.hidden); });
+  overlayTabs.addEventListener('click', function () { showTabs(tabList.hidden); });
   bookmarksButton.addEventListener('click', function () { showBookmarks(bookmarksPanel.hidden); });
   bookmarkToggle.addEventListener('click', function () {
     var saved = bookmarkToggle.getAttribute('aria-pressed') === 'true';
@@ -731,6 +738,7 @@
     showBookmarks(false);
     toolbar.hidden = enabled;
     overlay.hidden = !enabled;
+    document.body.classList.toggle('full-screen', enabled);
     resize();
   }
   function toggleOverlay(enabled) {

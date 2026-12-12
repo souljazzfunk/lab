@@ -69,6 +69,9 @@ input::placeholder { color: #afbed1; }
   background: #172333;
 }
 
+#tabs-anchor { position: relative; z-index: 2; }
+.full-screen #tab-list { bottom: 128px; }
+
 .tab-row { display: flex; }
 .tab-row + .tab-row { margin-top: 6px; }
 .tab-row button { min-height: 44px; }
@@ -130,6 +133,8 @@ input::placeholder { color: #afbed1; }
   border-radius: 12px 12px 0 0;
   font-size: 64px;
 }
+
+#overlay-controls #overlay-tabs { font-size: 22px; }
 
 #overlay-controls button + button { margin-left: 4px; }
 #overlay-controls button:active {

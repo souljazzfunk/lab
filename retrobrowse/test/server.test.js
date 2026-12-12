@@ -739,10 +739,10 @@ test('overlay fills the viewport, navigates history, scrolls vertically, and sur
   const page = await viewer.newPage({ viewport: { width: 1024, height: 768 }, hasTouch: true, userAgent: ios12 });
   async function assertBottomRow(width, height) {
     let lastRight = 0;
-    for (const direction of ['left', 'right', 'up', 'down']) {
+    for (const direction of ['left', 'right', 'up', 'down', 'tabs']) {
       const { x, y, width: buttonWidth, height: buttonHeight } = await page.locator('#overlay-' + direction).boundingBox();
       assert.ok(x >= lastRight);
-      assert.ok(buttonWidth >= width / 5 && buttonHeight >= 120);
+      assert.ok(buttonWidth >= (width - 68) / 5 && buttonHeight >= 120);
       assert.equal(y + buttonHeight, height);
       lastRight = x + buttonWidth;
     }
@@ -759,6 +759,13 @@ test('overlay fills the viewport, navigates history, scrolls vertically, and sur
   await until(() => positions.find((value) => value.width === 1024 && value.height === 768), 'full remote landscape viewport');
   await assertBottomRow(1024, 768);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'overlay-exit');
+  const overlayTabs = page.getByRole('button', { name: 'タブ 1', exact: true });
+  await overlayTabs.tap();
+  await page.getByRole('navigation', { name: '開いているタブ' }).waitFor();
+  assert.equal(await overlayTabs.getAttribute('aria-expanded'), 'true');
+  await page.locator('#tab-list button[aria-pressed="true"]').tap();
+  await page.locator('#tab-list').waitFor({ state: 'hidden' });
+  assert.equal(await overlayTabs.getAttribute('aria-expanded'), 'false');
   await page.locator('#frame').tap();
   await page.keyboard.press('ArrowRight');
   await until(() => keys.includes('ArrowRight'), 'right arrow forwarded after tapping the canvas');
