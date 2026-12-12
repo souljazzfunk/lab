@@ -67,7 +67,7 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
         const current = restoredUrl || page.url();
         return {
           id, url: restoreUrl(current),
-          title: title || ((!current || current === 'about:blank') ? '空白のページ' : current.slice(0, 200)),
+          title: title || ((!current || current === 'about:blank') ? 'Blank page' : current.slice(0, 200)),
         };
       }),
     });
@@ -96,7 +96,7 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
   function adopt(page) {
     if (closed || tabs.size >= maxTabs) {
       page.close().catch(() => {});
-      if (!closed) send({ type: 'error', message: '開けるタブは 8 個までです。' });
+      if (!closed) send({ type: 'error', message: 'You can open up to 8 tabs.' });
       return;
     }
     const tab = {
@@ -204,7 +204,7 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
     }
     const exceeded = pendingDialog.size > 1024 * 1024;
     pendingDialog = null;
-    if (exceeded) send({ type: 'error', message: 'ダイアログの入力が長すぎます。' });
+    if (exceeded) send({ type: 'error', message: 'The dialog response is too long.' });
     const action = msg.accepted && !exceeded ?
       dialog.accept(isPrompt ? parts.join('') : undefined) : dialog.dismiss();
     action.catch(() => {});
@@ -537,7 +537,7 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
         if (msg.url !== url || !restoreUrl(url) || url === 'about:blank') break;
         const title = await page.title().catch(() => '');
         if (!closed && tab === active && page.url() === url && !bookmarks.add(url, title)) {
-          send({ type: 'error', message: 'ブックマークは 100 件まで保存できます。' });
+          send({ type: 'error', message: 'You can save up to 100 bookmarks.' });
         }
         break;
       }
@@ -546,7 +546,7 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
         let target = page;
         if (msg.newTab === true) {
           if (tabs.size >= maxTabs) {
-            send({ type: 'error', message: '開けるタブは 8 個までです。' });
+            send({ type: 'error', message: 'You can open up to 8 tabs.' });
             return;
           }
           target = await context.newPage();
@@ -705,7 +705,7 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
         try {
           await dispatch(msg);
         } catch {
-          send({ type: 'error', message: '操作を完了できませんでした。URL を確認するか、もう一度お試しください。' });
+          send({ type: 'error', message: 'Could not complete the action. Check the URL or try again.' });
         }
       }).finally(() => {
         queued--;
@@ -719,7 +719,7 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
     send({ type: 'ready', dpr });
     await disconnected;
   } catch {
-    send({ type: 'error', message: 'Chromium を起動できませんでした。サーバーの設定を確認してください。' });
+    send({ type: 'error', message: 'Could not start Chromium. Check the server configuration.' });
     ws.close(1011);
   } finally {
     closed = true;

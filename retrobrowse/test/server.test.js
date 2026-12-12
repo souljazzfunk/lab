@@ -76,7 +76,7 @@ test('applies a login cooldown to the peer IP even if forwarded addresses change
   assert.equal(res.status, 429);
   assert.ok(Number(res.headers.get('retry-after')) > 0);
   assert.equal(res.headers.get('set-cookie'), null);
-  assert.match(await res.text(), /role="alert">ログインの試行回数が多すぎます/);
+  assert.match(await res.text(), /role="alert">Too many sign-in attempts/);
 });
 
 test('renews a signed login cookie after restart and rejects it after a password change', async (t) => {
@@ -356,12 +356,12 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   viewer = await chromium.launch({ executablePath, chromiumSandbox: true });
   const page = await viewer.newPage({ viewport: { width: 1024, height: 768 }, userAgent: ios12, hasTouch: true });
   await page.goto('http://127.0.0.1:' + app.server.address().port);
-  await page.getByLabel('サーバーのパスワード').fill('wrong-fixture-password');
-  await page.getByRole('button', { name: '接続', exact: true }).click();
-  await page.getByRole('alert').filter({ hasText: 'パスワードが違います' }).waitFor();
-  await page.getByLabel('サーバーのパスワード').fill('fixture-password');
-  await page.getByRole('button', { name: '接続', exact: true }).click();
-  await page.getByText('接続済み', { exact: true }).waitFor();
+  await page.getByLabel('Server password').fill('wrong-fixture-password');
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.getByRole('alert').filter({ hasText: 'Incorrect password' }).waitFor();
+  await page.getByLabel('Server password').fill('fixture-password');
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.getByText('Connected', { exact: true }).waitFor();
   const welcome = page.locator('#welcome');
   await welcome.waitFor();
   assert.notEqual(await welcome.evaluate((node) => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
@@ -374,7 +374,7 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
   await page.waitForFunction(() => document.querySelector('canvas').getContext('2d').getImageData(10, 10, 1, 1).data[1] > 100 &&
     document.querySelector('canvas').getContext('2d').getImageData(10, 10, 1, 1).data[2] < 30);
   await page.locator('canvas').tap({ position: { x: 80, y: 60 } });
-  await page.getByText('入力欄を選択中', { exact: false }).waitFor();
+  await page.getByText('Text field selected', { exact: false }).waitFor();
   assert.equal(await page.evaluate(() => document.activeElement.id), 'typing');
   await page.evaluate(() => {
     document.getElementById('typing').addEventListener('focus', () => {
@@ -382,7 +382,10 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
     });
   });
   await page.locator('#keyboard').dispatchEvent('click');
-  assert.equal(await page.getByRole('button', { name: '文字入力' }).getAttribute('aria-pressed'), 'true');
+  const keyboard = page.getByRole('button', { name: 'Keyboard' });
+  assert.equal(await keyboard.getAttribute('aria-pressed'), 'true');
+  assert.equal(await keyboard.textContent(), '');
+  assert.equal(await keyboard.getAttribute('title'), 'Show the keyboard for website input');
   assert.equal(await page.locator('body').getAttribute('data-keyboard-refocused'), 'true');
   await page.keyboard.insertText('テスト');
   await page.waitForFunction(() => {
@@ -446,8 +449,8 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
     .find((event) => event.top > panned.top), 'zoomed drag scroll');
   assert.ok(Math.abs(dragged.top - panned.top - 50) <= 2);
 
-  const down = page.getByRole('button', { name: 'ページを下にスクロール' });
-  const up = page.getByRole('button', { name: 'ページを上にスクロール' });
+  const down = page.getByRole('button', { name: 'Scroll down' });
+  const up = page.getByRole('button', { name: 'Scroll up' });
   const zoomedStep = Math.round(screen.height / 2 * 0.85);
   await down.tap();
   const zoomedDown = await until(() => motion.slice(motion.indexOf(dragged) + 1)
@@ -661,7 +664,7 @@ test('double tap fits an article, falls back on blank space, and resets zoom in 
     });
   });
   await page.goto('http://127.0.0.1:' + app.server.address().port);
-  await page.getByText('接続済み', { exact: true }).waitFor();
+  await page.getByText('Connected', { exact: true }).waitFor();
   await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port);
   await page.locator('#address').press('Enter');
   await page.waitForFunction(() => {
@@ -718,7 +721,7 @@ test('double tap fits an article, falls back on blank space, and resets zoom in 
   });
   await doubleTap(350, 240, (event) => event.scale === 1, 'reset in toolbar mode');
 
-  await page.getByRole('button', { name: '全画面モード' }).tap();
+  await page.getByRole('button', { name: 'Full-screen mode' }).tap();
   const fullScreen = await until(() => motion.at(-1)?.height === 768 && motion.at(-1), 'full screen resize');
   await page.waitForFunction(() => document.getElementById('frame').height === 768);
   await doubleTap(420, 70, (event) => event.scale === 2 && Math.abs(event.x - 164) < 2 &&
@@ -788,20 +791,20 @@ test('overlay fills the viewport, navigates history, scrolls vertically, and sur
     }
   }
   await page.goto('http://127.0.0.1:' + app.server.address().port);
-  await page.getByText('接続済み', { exact: true }).waitFor();
+  await page.getByText('Connected', { exact: true }).waitFor();
   for (const path of ['/first', '/second']) {
     await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port + path);
     await page.locator('#address').press('Enter');
     await until(() => positions.at(-1)?.path === path, 'remote page ' + path);
   }
-  await page.getByRole('button', { name: '全画面モード' }).tap();
+  await page.getByRole('button', { name: 'Full-screen mode' }).tap();
   await page.locator('#toolbar').waitFor({ state: 'hidden' });
   await until(() => positions.find((value) => value.width === 1024 && value.height === 768), 'full remote landscape viewport');
   await assertBottomRow(1024, 768);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'overlay-exit');
-  const overlayTabs = page.getByRole('button', { name: 'タブ 1', exact: true });
+  const overlayTabs = page.getByRole('button', { name: 'Tabs: 1', exact: true });
   await overlayTabs.tap();
-  await page.getByRole('navigation', { name: '開いているタブ' }).waitFor();
+  await page.getByRole('navigation', { name: 'Open tabs' }).waitFor();
   assert.equal(await overlayTabs.getAttribute('aria-expanded'), 'true');
   await page.locator('#tab-list button[aria-pressed="true"]').tap();
   await page.locator('#tab-list').waitFor({ state: 'hidden' });
@@ -844,7 +847,7 @@ test('overlay fills the viewport, navigates history, scrolls vertically, and sur
   await page.reload();
   await page.locator('#overlay-controls').waitFor();
   await page.locator('#toolbar').waitFor({ state: 'hidden' });
-  await page.getByRole('button', { name: 'ツールバーを表示' }).tap();
+  await page.getByRole('button', { name: 'Show toolbar' }).tap();
   await page.locator('#toolbar').waitFor();
   await until(() => positions.at(-1).width === 768 && positions.at(-1).height < 1024, 'remote viewport restored below toolbar');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'overlay-enter');
@@ -892,9 +895,9 @@ test('automatically reconnects after server restart, restores both tabs, and red
   const context = await viewer.newContext({ viewport: { width: 768, height: 1024 }, userAgent: ios12, hasTouch: true });
   const page = await context.newPage();
   await page.goto('http://127.0.0.1:' + port);
-  await page.getByLabel('サーバーのパスワード').fill('test password');
-  await page.getByRole('button', { name: '接続', exact: true }).click();
-  await page.getByText('接続済み', { exact: true }).waitFor();
+  await page.getByLabel('Server password').fill('test password');
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.getByText('Connected', { exact: true }).waitFor();
   const address = page.locator('#address');
   await address.fill(target);
   await address.press('Enter');
@@ -904,13 +907,13 @@ test('automatically reconnects after server restart, restores both tabs, and red
     return pixel[0] > 200 && pixel[1] < 30 && pixel[2] < 30;
   });
   await page.locator('canvas').tap({ position: { x: 36, y: 17 } });
-  const tabs = page.getByRole('button', { name: 'タブ 2', exact: true });
+  const tabs = page.getByRole('button', { name: 'Tabs: 2', exact: true });
   await tabs.waitFor();
   await page.waitForFunction((url) => document.querySelector('#address').value === url, target + '/second');
   await page.waitForFunction(() => document.querySelector('canvas').getContext('2d')
     .getImageData(100, 100, 1, 1).data[1] > 100);
   await page.locator('canvas').tap({ position: { x: 36, y: 17 } });
-  const threeTabs = page.getByRole('button', { name: 'タブ 3', exact: true });
+  const threeTabs = page.getByRole('button', { name: 'Tabs: 3', exact: true });
   await threeTabs.waitFor();
   await page.waitForFunction(() => document.querySelector('#address').value.length > 4096);
   await threeTabs.click();
@@ -920,9 +923,9 @@ test('automatically reconnects after server restart, restores both tabs, and red
 
   assert.deepEqual(firstTabWidths, [768]);
   await app.close();
-  await page.getByText('再接続中…', { exact: true }).waitFor();
+  await page.getByText('Reconnecting…', { exact: true }).waitFor();
   app = await startServer({ port, password: 'test password', dataDir, executablePath });
-  await page.getByText('接続済み', { exact: true }).waitFor();
+  await page.getByText('Connected', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.restartMarker), true, 'must not reload the viewer');
   await tabs.waitFor();
   await page.waitForFunction((url) => document.querySelector('#address').value === url, target + '/second');
@@ -938,7 +941,7 @@ test('automatically reconnects after server restart, restores both tabs, and red
   const otherViewer = await context.newPage();
   await otherViewer.goto('http://127.0.0.1:' + port);
   await otherViewer.waitForFunction((url) => document.querySelector('#address').value === url, target + '/second');
-  await otherViewer.getByRole('button', { name: 'タブ 2', exact: true }).click();
+  await otherViewer.getByRole('button', { name: 'Tabs: 2', exact: true }).click();
   await otherViewer.getByRole('button', { name: target + '/', exact: true }).click();
   await otherViewer.waitForFunction((url) => document.querySelector('#address').value === url, target + '/');
   await otherViewer.close();
@@ -951,7 +954,7 @@ test('automatically reconnects after server restart, restores both tabs, and red
 
   await app.close();
   app = await startServer({ port, password: 'new password', dataDir, executablePath });
-  await page.getByLabel('サーバーのパスワード').waitFor();
+  await page.getByLabel('Server password').waitFor();
   assert.equal(new URL(page.url()).pathname, '/login');
 });
 
@@ -978,14 +981,14 @@ test('toggles shared bookmarks, opens them in either tab, and retains them after
   const context = await viewer.newContext({ viewport: { width: 1024, height: 768 } });
   const first = await context.newPage();
   await first.goto(origin);
-  await first.getByLabel('サーバーのパスワード').fill(options.password);
-  await first.getByRole('button', { name: '接続', exact: true }).click();
-  await first.getByText('接続済み', { exact: true }).waitFor();
+  await first.getByLabel('Server password').fill(options.password);
+  await first.getByRole('button', { name: 'Connect', exact: true }).click();
+  await first.getByText('Connected', { exact: true }).waitFor();
   const second = await context.newPage();
   await second.goto(origin);
-  await second.getByText('接続済み', { exact: true }).waitFor();
+  await second.getByText('Connected', { exact: true }).waitFor();
   await second.locator('#address').focus();
-  await second.getByText('ブックマークはまだありません。').waitFor();
+  await second.getByText('No bookmarks yet.').waitFor();
   const address = first.locator('#address');
   await address.fill(target);
   await address.press('Enter');
@@ -999,7 +1002,7 @@ test('toggles shared bookmarks, opens them in either tab, and retains them after
   const entry = (page) => page.locator('#bookmark-list button').filter({ hasText: target });
   await entry(second).click();
   await second.waitForFunction((url) => document.querySelector('#address').value === url, target);
-  assert.equal(await second.locator('#tabs-button').getAttribute('aria-label'), 'タブ 1');
+  assert.equal(await second.locator('#tabs-button').getAttribute('aria-label'), 'Tabs: 1');
   await second.locator('#address').fill('');
   assert.equal(await second.locator('#address').inputValue(), '');
   await entry(second).click();
@@ -1007,23 +1010,23 @@ test('toggles shared bookmarks, opens them in either tab, and retains them after
 
   await app.close();
   app = await startServer({ ...options, port });
-  await first.getByText('接続済み', { exact: true }).waitFor();
+  await first.getByText('Connected', { exact: true }).waitFor();
   await first.locator('#bookmark-toggle[aria-pressed="true"]').waitFor();
   assert.equal(await first.locator('#bookmarks-panel').isHidden(), true);
   await first.locator('#bookmarks-button').click();
-  await first.getByRole('button', { name: 'ブックマークのテスト を新しいタブで開く' }).click();
-  await first.getByRole('button', { name: 'タブ 2', exact: true }).waitFor();
+  await first.getByRole('button', { name: 'Open ブックマークのテスト in a new tab' }).click();
+  await first.getByRole('button', { name: 'Tabs: 2', exact: true }).waitFor();
   await first.locator('#bookmark-toggle[aria-pressed="true"]').waitFor();
   await star.click();
   await first.locator('#bookmark-toggle[aria-pressed="false"]').waitFor();
-  await second.getByText('接続済み', { exact: true }).waitFor();
+  await second.getByText('Connected', { exact: true }).waitFor();
   await second.locator('#bookmarks-button').click();
-  await second.getByText('ブックマークはまだありません。').waitFor();
+  await second.getByText('No bookmarks yet.').waitFor();
   await star.click();
   await first.locator('#bookmark-toggle[aria-pressed="true"]').waitFor();
   await first.locator('#bookmarks-button').click();
-  await first.getByRole('button', { name: 'ブックマークのテスト をブックマークから削除' }).click();
-  await first.getByText('ブックマークはまだありません。').waitFor();
+  await first.getByRole('button', { name: 'Remove bookmark: ブックマークのテスト' }).click();
+  await first.getByText('No bookmarks yet.').waitFor();
 });
 
 test('relays native dialogs to the viewer and returns accept, cancel and prompt text to the remote site', async (t) => {
@@ -1060,7 +1063,7 @@ test('relays native dialogs to the viewer and returns accept, cancel and prompt 
   const page = await viewer.newPage();
   const fixtureOrigin = 'http://127.0.0.1:' + fixture.address().port;
   await page.goto('http://127.0.0.1:' + app.server.address().port);
-  await page.getByText('接続済み', { exact: true }).waitFor();
+  await page.getByText('Connected', { exact: true }).waitFor();
   await page.locator('#address').fill(fixtureOrigin + '/path?query=private');
   await page.locator('#address').press('Enter');
   await page.waitForFunction(() => {
@@ -1071,14 +1074,14 @@ test('relays native dialogs to the viewer and returns accept, cancel and prompt 
     ['Notice', null, true], ['Continue?', null, true], ['Cancel?', null, false],
     ['Name?', 'Initial value', true], ['Dismiss?', 'Unused value', false],
   ];
-  const dialog = page.getByRole('dialog', { name: 'Webサイトからのメッセージ' });
+  const dialog = page.getByRole('dialog', { name: 'Message from website' });
   const reply = dialog.getByRole('textbox');
   for (const [i, [message, initial, accept]] of steps.entries()) {
     await page.locator('canvas').click({ position: { x: 80, y: 60 } });
     await dialog.getByText(message, { exact: true }).waitFor();
     assert.equal(await dialog.locator('#dialog-origin').textContent(), fixtureOrigin);
     assert.equal(await reply.isVisible(), initial !== null);
-    assert.equal(await dialog.getByRole('button', { name: 'キャンセル' }).isVisible(), i !== 0);
+    assert.equal(await dialog.getByRole('button', { name: 'Cancel' }).isVisible(), i !== 0);
     if (initial !== null) {
       assert.equal(await reply.inputValue(), initial);
       if (accept) await reply.fill('日本語の回答');
@@ -1093,7 +1096,7 @@ test('relays native dialogs to the viewer and returns accept, cancel and prompt 
       await reply.dispatchEvent('compositionend');
       await reply.press('Escape');
     } else {
-      await dialog.getByRole('button', { name: accept ? 'OK' : 'キャンセル' }).click();
+      await dialog.getByRole('button', { name: accept ? 'OK' : 'Cancel' }).click();
     }
     await until(() => answers.length > i, 'remote modal answer ' + i);
   }
@@ -1134,7 +1137,7 @@ test('opens target-blank, window.open, and modified links in tabs that can be sw
   t.after(() => viewer.close());
   const page = await viewer.newPage({ viewport: { width: 1024, height: 768 }, userAgent: ios12, hasTouch: true });
   await page.goto('http://127.0.0.1:' + app.server.address().port);
-  await page.getByText('接続済み', { exact: true }).waitFor();
+  await page.getByText('Connected', { exact: true }).waitFor();
   const url = 'http://127.0.0.1:' + fixture.address().port;
   const address = page.locator('#address');
   const active = (path) => page.waitForFunction((value) => document.getElementById('address').value === value, url + path);
@@ -1142,7 +1145,7 @@ test('opens target-blank, window.open, and modified links in tabs that can be sw
     const pixel = document.querySelector('canvas').getContext('2d').getImageData(10, 10, 1, 1).data;
     return rgb.every((value, index) => Math.abs(pixel[index] - value) < 20) && pixel[3] === 255;
   }, expected);
-  const tabs = (count) => page.getByRole('button', { name: 'タブ ' + count, exact: true });
+  const tabs = (count) => page.getByRole('button', { name: 'Tabs: ' + count, exact: true });
   const remote = page.locator('canvas');
   await address.fill(url);
   await address.press('Enter');
@@ -1162,14 +1165,14 @@ test('opens target-blank, window.open, and modified links in tabs that can be sw
   await active('/blank');
   await color([0, 128, 0]);
   await tabs(3).click();
-  await page.getByRole('button', { name: 'Blank link を閉じる', exact: true }).click();
+  await page.getByRole('button', { name: 'Close tab: Blank link', exact: true }).click();
   await active('/popup');
   await color([0, 0, 128]);
   await remote.tap({ position: { x: 80, y: 58 } });
   await active('/inside');
-  await page.getByRole('button', { name: '戻る' }).click();
+  await page.getByRole('button', { name: 'Back' }).click();
   await active('/popup');
-  await page.getByRole('button', { name: '戻る' }).click();
+  await page.getByRole('button', { name: 'Back' }).click();
   await active('/');
   await tabs(1).waitFor();
   await color([128, 0, 0]);
@@ -1178,14 +1181,14 @@ test('opens target-blank, window.open, and modified links in tabs that can be sw
   assert.equal(await address.inputValue(), '');
   await page.locator('#welcome').waitFor({ state: 'hidden' });
   await tabs(2).click();
-  await page.getByRole('button', { name: 'Written popup を閉じる', exact: true }).click();
+  await page.getByRole('button', { name: 'Close tab: Written popup', exact: true }).click();
   await active('/');
   await color([128, 0, 0]);
   await page.waitForTimeout(550);
   await remote.click({ position: { x: 80, y: 140 }, button: 'middle' });
   await active('/modified');
   await color([128, 128, 0]);
-  await page.getByRole('button', { name: '戻る' }).click();
+  await page.getByRole('button', { name: 'Back' }).click();
   await active('/');
   await color([128, 0, 0]);
   await remote.click({ position: { x: 80, y: 140 }, modifiers: ['Control'] });
@@ -1200,16 +1203,16 @@ test('opens target-blank, window.open, and modified links in tabs that can be sw
   await page.getByRole('button', { name: 'Modified link', exact: true }).click();
   await active('/modified');
   await tabs(3).click();
-  await page.getByRole('button', { name: 'Opener を閉じる', exact: true }).click();
+  await page.getByRole('button', { name: 'Close tab: Opener', exact: true }).click();
   await tabs(2).waitFor();
   const loadsBeforeBack = modifiedLoads;
-  await page.getByRole('button', { name: '戻る' }).click();
-  await page.getByRole('button', { name: '再読み込み' }).click();
+  await page.getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('button', { name: 'Reload' }).click();
   await until(() => modifiedLoads > loadsBeforeBack, 'reload of the still-open popup');
   await active('/modified');
   await tabs(2).waitFor();
   await tabs(2).click();
-  await page.getByRole('button', { name: 'Blank link を閉じる', exact: true }).click();
+  await page.getByRole('button', { name: 'Close tab: Blank link', exact: true }).click();
   await tabs(1).waitFor();
   await color([128, 128, 0]);
   await remote.tap({ position: { x: 80, y: 58 } });

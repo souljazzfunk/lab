@@ -106,7 +106,7 @@
     dialogFocus = document.activeElement;
     showTabs(false);
     showBookmarks(false);
-    dialogOrigin.textContent = !msg.origin || msg.origin === 'null' ? '表示元不明' : msg.origin;
+    dialogOrigin.textContent = !msg.origin || msg.origin === 'null' ? 'Unknown source' : msg.origin;
     dialogMessage.textContent = msg.message;
     dialogValue.hidden = msg.kind !== 'prompt';
     dialogValue.value = msg.defaultValue || '';
@@ -177,7 +177,7 @@
       keyboard.setAttribute('aria-pressed', String(editable));
       if (editable && !currentDialog && document.activeElement !== address) openKeyboard();
       if (!editable && document.activeElement === typing) typing.blur();
-      status.textContent = editable ? '入力欄を選択中 — キーボードが出ない場合は「文字入力」をタップ' : '接続済み';
+      status.textContent = editable ? 'Text field selected — tap the keyboard icon if the keyboard does not appear.' : 'Connected';
     }
   }
 
@@ -190,8 +190,8 @@
 
   function updateTabButtons(count, disabled) {
     tabsButton.disabled = overlayTabs.disabled = disabled;
-    tabsButton.setAttribute('aria-label', 'タブ ' + count);
-    overlayTabs.setAttribute('aria-label', 'タブ ' + count);
+    tabsButton.setAttribute('aria-label', 'Tabs: ' + count);
+    overlayTabs.setAttribute('aria-label', 'Tabs: ' + count);
     tabCount.textContent = overlayTabCount.textContent = count;
   }
 
@@ -241,9 +241,9 @@
         select.appendChild(url);
       }
       var newTab = bookmarkButton('＋', function () { open(true); });
-      newTab.setAttribute('aria-label', label + ' を新しいタブで開く');
+      newTab.setAttribute('aria-label', 'Open ' + label + ' in a new tab');
       var remove = bookmarkButton('×', function () { queueInput('bookmark-remove', { url: bookmark.url }); });
-      remove.setAttribute('aria-label', label + ' をブックマークから削除');
+      remove.setAttribute('aria-label', 'Remove bookmark: ' + label);
       row.appendChild(select);
       row.appendChild(newTab);
       row.appendChild(remove);
@@ -287,7 +287,7 @@
       if (document.activeElement === typing) typing.blur();
       editable = false;
       keyboard.setAttribute('aria-pressed', 'false');
-      if (ready && !restoring) status.textContent = '接続済み';
+      if (ready && !restoring) status.textContent = 'Connected';
     }
     updateTabButtons(message.tabs.length, restoring || !message.tabs.length);
     tabList.textContent = '';
@@ -305,7 +305,7 @@
       var close = document.createElement('button');
       close.type = 'button';
       close.textContent = '×';
-      close.setAttribute('aria-label', tab.title + ' を閉じる');
+      close.setAttribute('aria-label', 'Close tab: ' + tab.title);
       close.disabled = message.tabs.length === 1;
       close.addEventListener('click', function () {
         queueInput('tab-close', { id: tab.id });
@@ -354,7 +354,7 @@
     tabsButton.disabled = true;
     overlayTabs.disabled = true;
     showTabs(false);
-    status.textContent = '再接続中…' + (message ? ' ' + message : '');
+    status.textContent = 'Reconnecting…' + (message ? ' ' + message : '');
     retryTimer = setTimeout(connect, retryDelay);
     retryDelay = Math.min(retryDelay * 2, 10000);
   }
@@ -408,7 +408,7 @@
     welcome.hidden = true;
     keyboard.setAttribute('aria-pressed', 'false');
     reconnect.hidden = true;
-    status.textContent = retryDelay === 500 ? '接続中…' : '再接続中…';
+    status.textContent = retryDelay === 500 ? 'Connecting…' : 'Reconnecting…';
     var check = request = new XMLHttpRequest();
     check.open('GET', '/session-status', true);
     check.timeout = 5000;
@@ -457,7 +457,7 @@
           applyTabs(latestTabs);
           saveTabs(latestTabs);
         }
-        status.textContent = '接続済み';
+        status.textContent = 'Connected';
         bookmarksButton.disabled = false;
         if (latestState && latestState.tab === activeTab) applyState(latestState);
       } else if (msg.type === 'bookmarks') {

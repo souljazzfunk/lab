@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
@@ -25,69 +25,69 @@
     <symbol id="icon-collapse" viewBox="0 0 24 24"><path d="M4 9h5V4m6 0v5h5M9 20v-5H4m16 0h-5v5"/></symbol>
     <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></symbol>
   </svg>
-  <main id="screen" aria-label="リモートブラウザ画面">
-    <canvas id="frame" aria-label="ページ画像"></canvas>
-    <textarea id="typing" aria-label="サイトへの入力" tabindex="-1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
-    <div id="welcome"><strong>RetroBrowse</strong><span>URL を入力するか、ブックマークを開いてください。</span></div>
-    <div id="overlay-controls" role="group" aria-label="全画面ブラウザ操作" hidden>
-      <button type="button" id="overlay-left" class="overlay-arrow" aria-label="戻る"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-left"/></svg></button>
-      <button type="button" id="overlay-right" class="overlay-arrow" aria-label="進む"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-right"/></svg></button>
-      <button type="button" id="overlay-up" class="overlay-arrow page-scroll" data-direction="-1" aria-label="ページを上にスクロール"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-up"/></svg></button>
-      <button type="button" id="overlay-down" class="overlay-arrow page-scroll" data-direction="1" aria-label="ページを下にスクロール"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-down"/></svg></button>
-      <button type="button" id="overlay-tabs" class="overlay-arrow" aria-label="タブ 0" aria-expanded="false" aria-controls="tab-list" disabled><svg class="icon" aria-hidden="true"><use xlink:href="#icon-tabs"/></svg><span id="overlay-tab-count" class="count" aria-hidden="true">0</span></button>
-      <button type="button" id="overlay-exit" aria-label="ツールバーを表示" title="ツールバーを表示"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-collapse"/></svg></button>
+  <main id="screen" aria-label="Remote browser">
+    <canvas id="frame" aria-label="Remote page image"></canvas>
+    <textarea id="typing" aria-label="Type into the website" tabindex="-1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+    <div id="welcome"><strong>RetroBrowse</strong><span>Enter a URL or open a bookmark.</span></div>
+    <div id="overlay-controls" role="group" aria-label="Full-screen browser controls" hidden>
+      <button type="button" id="overlay-left" class="overlay-arrow" aria-label="Back"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-left"/></svg></button>
+      <button type="button" id="overlay-right" class="overlay-arrow" aria-label="Forward"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-right"/></svg></button>
+      <button type="button" id="overlay-up" class="overlay-arrow page-scroll" data-direction="-1" aria-label="Scroll up"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-up"/></svg></button>
+      <button type="button" id="overlay-down" class="overlay-arrow page-scroll" data-direction="1" aria-label="Scroll down"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-down"/></svg></button>
+      <button type="button" id="overlay-tabs" class="overlay-arrow" aria-label="Tabs: 0" aria-expanded="false" aria-controls="tab-list" disabled><svg class="icon" aria-hidden="true"><use xlink:href="#icon-tabs"/></svg><span id="overlay-tab-count" class="count" aria-hidden="true">0</span></button>
+      <button type="button" id="overlay-exit" aria-label="Show toolbar" title="Show toolbar"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-collapse"/></svg></button>
     </div>
   </main>
   <div id="tabs-anchor">
-    <nav id="tab-list" aria-label="開いているタブ" hidden></nav>
+    <nav id="tab-list" aria-label="Open tabs" hidden></nav>
   </div>
   <footer id="toolbar">
     <form id="navigation">
       <div class="tool-group history-tools">
-        <button type="button" id="back" aria-label="戻る" title="戻る"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-left"/></svg></button>
-        <button type="button" id="forward" aria-label="進む" title="進む"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-right"/></svg></button>
-        <button type="button" id="reload" aria-label="再読み込み" title="再読み込み"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-reload"/></svg></button>
+        <button type="button" id="back" aria-label="Back" title="Back"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-left"/></svg></button>
+        <button type="button" id="forward" aria-label="Forward" title="Forward"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-right"/></svg></button>
+        <button type="button" id="reload" aria-label="Reload" title="Reload"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-reload"/></svg></button>
       </div>
       <div class="address-field">
-        <label class="hidden-label" for="address">URL または検索語</label>
+        <label class="hidden-label" for="address">URL or search term</label>
         <svg class="icon" aria-hidden="true"><use xlink:href="#icon-search"/></svg>
-        <input id="address" type="text" placeholder="URL または検索語" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
-        <button type="submit" class="go-button">開く</button>
+        <input id="address" type="text" placeholder="URL or search term" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+        <button type="submit" class="go-button">Go</button>
       </div>
       <div class="tool-group page-tools">
-        <button type="button" id="bookmark-toggle" aria-label="このページをブックマーク" title="このページをブックマーク" aria-pressed="false" disabled><svg class="icon" aria-hidden="true"><use xlink:href="#icon-star"/></svg></button>
-        <button type="button" id="bookmarks-button" aria-label="ブックマーク" title="ブックマーク" aria-expanded="false" aria-controls="bookmarks-panel" disabled><svg class="icon" aria-hidden="true"><use xlink:href="#icon-book"/></svg></button>
-        <button type="button" id="keyboard" aria-label="文字入力" aria-pressed="false" title="サイトの入力欄に文字を入力"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-keyboard"/></svg><span class="tool-label">文字入力</span></button>
-        <button type="button" id="tabs-button" aria-label="タブ 0" aria-expanded="false" aria-controls="tab-list" disabled><svg class="icon" aria-hidden="true"><use xlink:href="#icon-tabs"/></svg><span id="tab-count" class="count" aria-hidden="true">0</span></button>
+        <button type="button" id="bookmark-toggle" aria-label="Bookmark this page" title="Bookmark this page" aria-pressed="false" disabled><svg class="icon" aria-hidden="true"><use xlink:href="#icon-star"/></svg></button>
+        <button type="button" id="bookmarks-button" aria-label="Bookmarks" title="Bookmarks" aria-expanded="false" aria-controls="bookmarks-panel" disabled><svg class="icon" aria-hidden="true"><use xlink:href="#icon-book"/></svg></button>
+        <button type="button" id="keyboard" aria-label="Keyboard" aria-pressed="false" title="Show the keyboard for website input"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-keyboard"/></svg></button>
+        <button type="button" id="tabs-button" aria-label="Tabs: 0" aria-expanded="false" aria-controls="tab-list" disabled><svg class="icon" aria-hidden="true"><use xlink:href="#icon-tabs"/></svg><span id="tab-count" class="count" aria-hidden="true">0</span></button>
       </div>
       <div class="tool-group view-tools">
-        <button type="button" class="page-scroll" id="scroll-up" data-direction="-1" aria-label="ページを上にスクロール"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-up"/></svg></button>
-        <button type="button" class="page-scroll" id="scroll-down" data-direction="1" aria-label="ページを下にスクロール"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-down"/></svg></button>
-        <button type="button" id="overlay-enter" aria-label="全画面モード" title="全画面モード"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-expand"/></svg></button>
+        <button type="button" class="page-scroll" id="scroll-up" data-direction="-1" aria-label="Scroll up"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-up"/></svg></button>
+        <button type="button" class="page-scroll" id="scroll-down" data-direction="1" aria-label="Scroll down"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-down"/></svg></button>
+        <button type="button" id="overlay-enter" aria-label="Full-screen mode" title="Full-screen mode"><svg class="icon" aria-hidden="true"><use xlink:href="#icon-expand"/></svg></button>
       </div>
     </form>
     <div class="connection">
-      <span id="status" role="status">接続中…</span>
-      <button type="button" id="reconnect" hidden>再接続</button>
+      <span id="status" role="status">Connecting…</span>
+      <button type="button" id="reconnect" hidden>Reconnect</button>
     </div>
     <nav id="bookmarks-panel" aria-labelledby="bookmarks-heading" hidden>
-      <h2 id="bookmarks-heading">ブックマーク</h2>
-      <p id="bookmarks-empty">ブックマークはまだありません。</p>
+      <h2 id="bookmarks-heading">Bookmarks</h2>
+      <p id="bookmarks-empty">No bookmarks yet.</p>
       <div id="bookmark-list"></div>
     </nav>
   </footer>
   <div id="dialog-shade" hidden>
     <form id="site-dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-heading" aria-describedby="dialog-message">
-      <h2 id="dialog-heading">Webサイトからのメッセージ</h2>
+      <h2 id="dialog-heading">Message from website</h2>
       <p id="dialog-origin"></p>
       <p id="dialog-message"></p>
-      <input id="dialog-value" type="text" aria-label="サイトへの回答" autocomplete="off" hidden>
+      <input id="dialog-value" type="text" aria-label="Reply to website" autocomplete="off" hidden>
       <div class="dialog-actions">
-        <button type="button" id="dialog-cancel">キャンセル</button>
+        <button type="button" id="dialog-cancel">Cancel</button>
         <button type="submit" id="dialog-ok" class="primary">OK</button>
       </div>
     </form>
   </div>
-  <noscript>RetroBrowse を使うには JavaScript を有効にしてください。</noscript>
+  <noscript>Enable JavaScript to use RetroBrowse.</noscript>
 </body>
 </html>
