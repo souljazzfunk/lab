@@ -139,7 +139,7 @@
       keyboard.setAttribute('aria-pressed', String(editable));
       if (editable && document.activeElement !== address) openKeyboard();
       if (!editable && document.activeElement === typing) typing.blur();
-      status.textContent = editable ? '入力欄を選択中 — キーボードが出ない場合は「入力」をタップ' : '接続済み';
+      status.textContent = editable ? '入力欄を選択中 — キーボードが出ない場合は「⌨ 文字入力」をタップ' : '接続済み';
     }
   }
 

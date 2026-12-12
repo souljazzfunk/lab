@@ -340,6 +340,7 @@ test('iPad-sized client logs in, draws the frame and sends canvas and keyboard i
     });
   });
   await page.locator('#keyboard').dispatchEvent('click');
+  assert.equal(await page.getByRole('button', { name: '⌨ 文字入力' }).getAttribute('aria-pressed'), 'true');
   assert.equal(await page.locator('body').getAttribute('data-keyboard-refocused'), 'true');
   await page.keyboard.insertText('テスト');
   await page.waitForFunction(() => {
