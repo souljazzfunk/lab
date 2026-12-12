@@ -384,11 +384,13 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
       }
       let block = null;
       for (let el = hit; el; el = el.assignedSlot || el.parentElement || el.getRootNode().host) {
+        const root = el === owner.body || el === owner.documentElement;
+        const hasHandler = !root && (typeof el.onclick === 'function' || typeof el.ondblclick === 'function' ||
+          el.hasAttribute('onclick') || el.hasAttribute('ondblclick'));
         if (el.matches('a[href], area[href], button, input, select, textarea, label, summary, audio[controls], video[controls], ' +
           '[role~="button"], [role~="link"], [role~="checkbox"], [role~="radio"], [role~="switch"], [role~="tab"], [role~="menuitem"]') ||
-          el.isContentEditable || typeof el.onclick === 'function' || typeof el.ondblclick === 'function' ||
-          el.hasAttribute('onclick') || el.hasAttribute('ondblclick')) return { hit, interactive: true };
-        if (block || el === owner.body || el === owner.documentElement) continue;
+          el.isContentEditable || hasHandler) return { hit, interactive: true };
+        if (block || root) continue;
         const display = getComputedStyle(el).display;
         if ((display === 'inline' && !/^(img|svg|canvas|video)$/.test(el.localName)) || display === 'contents') continue;
         const bounds = el.getBoundingClientRect();

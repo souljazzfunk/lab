@@ -226,11 +226,14 @@ test('resizes JPEGs and forwards navigation, taps, long press, scrolling and tex
   send('tap', { x: 45, y: 130, smartCandidate: true });
   try {
     await until(() => slowResponse && events.includes('slow click'), 'navigation pending before commit');
-    const whilePending = await secondTap(45, 130);
+    const [whilePending] = await Promise.all([
+      secondTap(45, 130),
+      delay(150).then(() => slowResponse.writeHead(204).end()),
+    ]);
     assert.equal(events.filter((event) => event === 'slow click').length, 1);
     assert.ok(!whilePending.some((m) => m.tabs?.some((tab) => tab.title === 'Slow click 2')));
   } finally {
-    slowResponse?.end('Loaded');
+    if (slowResponse && !slowResponse.writableEnded) slowResponse.writeHead(204).end();
   }
 });
 
@@ -611,6 +614,9 @@ test('double tap fits an article, falls back on blank space, and resets zoom in 
     <section style="top:610px;left:27px;width:970px">Nearly full-width column</section>
     <iframe style="top:100px" src="/frame-content"></iframe>
     <iframe style="top:300px" sandbox="allow-scripts" src="/frame-content"></iframe><script>
+      document.body.onclick = () => {};
+      document.documentElement.ondblclick = () => {};
+      document.onclick = () => {};
       const view = visualViewport;
       function report() {
         fetch('/motion?v=' + encodeURIComponent(JSON.stringify({
@@ -686,8 +692,8 @@ test('double tap fits an article, falls back on blank space, and resets zoom in 
     'tap-centered fallback instead of a barely perceptible fit');
   await doubleTap(420, 630, (event) => event.scale === 1, 'reset after nearly full-width fallback');
   const clickStart = clicks.length;
-  await tap(733, 183);
-  await tap(733, 183);
+  await tap(760, 192);
+  await tap(760, 192);
   await until(() => clicks.length === clickStart + 2, 'both clicks reach a same-origin iframe control');
   const frameFit = (1024 - 24) / 266;
   await doubleTap(730, 145, (event) => Math.abs(event.scale - frameFit) < 0.01 &&
