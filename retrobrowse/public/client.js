@@ -31,7 +31,7 @@
   var dialogValue = document.getElementById('dialog-value');
   var dialogCancel = document.getElementById('dialog-cancel');
   var dialogOK = document.getElementById('dialog-ok');
-  var currentDialog, dialogFocus;
+  var currentDialog, dialogFocus, dialogComposing = false;
   var bookmarks = [], currentUrl = '';
   var activeTab;
   var socket, ready, dpr, frameWidth, frameHeight, pendingFrame, decoding, generation = 0;
@@ -119,6 +119,7 @@
   function hideDialog() {
     dialogShade.hidden = true;
     currentDialog = null;
+    dialogComposing = false;
     dialogValue.value = '';
     if (dialogFocus) dialogFocus.focus();
     dialogFocus = null;
@@ -725,9 +726,12 @@
     answerDialog(true);
   });
   dialogCancel.addEventListener('click', function () { answerDialog(false); });
+  dialogValue.addEventListener('compositionstart', function () { dialogComposing = true; });
+  dialogValue.addEventListener('compositionend', function () { dialogComposing = false; });
   dialogForm.addEventListener('keydown', function (event) {
     var key = event.key || legacyKeys[event.keyCode];
     if (key === 'Escape') {
+      if (dialogComposing || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
       answerDialog(dialogCancel.hidden);
     } else if (key === 'Tab') {

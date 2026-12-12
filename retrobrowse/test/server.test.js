@@ -1083,7 +1083,18 @@ test('relays native dialogs to the viewer and returns accept, cancel and prompt 
       assert.equal(await reply.inputValue(), initial);
       if (accept) await reply.fill('日本語の回答');
     }
-    await dialog.getByRole('button', { name: accept ? 'OK' : 'キャンセル' }).click();
+    if (initial !== null && !accept) {
+      const imeKeys = [{ isComposing: true }, { keyCode: 229 }, {}];
+      for (const key of imeKeys) {
+        if (!Object.keys(key).length) await reply.dispatchEvent('compositionstart');
+        await reply.dispatchEvent('keydown', { key: 'Escape', ...key });
+        assert.equal(await dialog.isVisible(), true, 'IME Escape does not dismiss the prompt');
+      }
+      await reply.dispatchEvent('compositionend');
+      await reply.press('Escape');
+    } else {
+      await dialog.getByRole('button', { name: accept ? 'OK' : 'キャンセル' }).click();
+    }
     await until(() => answers.length > i, 'remote modal answer ' + i);
   }
   assert.deepEqual(answers, ['alert returned', true, false, '日本語の回答', null]);
