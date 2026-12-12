@@ -395,9 +395,9 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
     if (page.url() !== url) return page.touchscreen.tap(point.x, point.y);
     const x = clamp(msg.x, 0, 0, viewport.width - 1);
     const y = clamp(msg.y, 0, 0, viewport.height - 1);
-    const width = target.width;
-    const fits = width >= 32 && width < before.clientWidth * 0.9;
-    const scale = before.scale > 1 ? 1 : fits ? clamp((before.clientWidth - 24) / width, 2, 1.5, 4) : 2;
+    const fit = target.width >= 32 ? (before.clientWidth - 24) / target.width : 0;
+    const fits = fit > 1.05;
+    const scale = before.scale > 1 ? 1 : fits ? Math.min(fit, 4) : 2;
     const originX = scale > 1 && fits ? target.center : x;
     const destX = scale > 1 ? viewport.width / 2 : x;
     send({ type: 'zoom-preview', tab: tab.id, x: originX, y, destX, factor: scale / before.scale });

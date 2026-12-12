@@ -552,12 +552,15 @@ test('double tap fits an article, falls back on blank space, and resets zoom in 
       article { position: absolute; left: 280px; top: 180px; width: 380px; height: 260px; background: #192e42; }
       .control { position: absolute; left: 50px; width: 40px; height: 24px; }
       aside { position: absolute; top: 490px; width: 100px; height: 40px; }
+      section { position: absolute; height: 50px; }
     </style><article><p><span>Reading column</span></p>
       <button class="control" style="top:90px"><span>Go</span></button>
       <div class="control" style="top:130px" role="button">Role</div>
       <div class="control" style="top:170px" ondblclick="void 0">Handler</div>
       <a class="control" style="top:210px" href="/other" onclick="event.preventDefault()">Link</a>
-    </article><aside style="left:230px">First block</aside><aside style="left:332px">Second block</aside><script>
+    </article><aside style="left:230px">First block</aside><aside style="left:332px">Second block</aside>
+    <section style="top:540px;left:52px;width:920px">Wide column</section>
+    <section style="top:610px;left:27px;width:970px">Nearly full-width column</section><script>
       const view = visualViewport;
       function report() {
         fetch('/motion?v=' + encodeURIComponent(JSON.stringify({
@@ -606,7 +609,7 @@ test('double tap fits an article, falls back on blank space, and resets zoom in 
   }
   await tap(72, 60);
   await until(() => clicks.includes(72), 'ordinary single tap');
-  for (const [x1, x2, y] of [[350, 350, 280], [375, 350, 280], [350, 375, 280],
+  for (const [x1, x2, y] of [[350, 350, 280], [389, 360, 280], [360, 389, 280],
     [350, 350, 320], [350, 350, 360], [350, 350, 400], [323, 338, 510]]) {
     const start = clicks.length;
     await tap(x1, y);
@@ -625,6 +628,12 @@ test('double tap fits an article, falls back on blank space, and resets zoom in 
   await doubleTap(420, 70, (event) => event.scale === 2 && Math.abs(event.x - 164) < 2 &&
     Math.abs(event.y - (fullScreen.y + 35)) < 2, 'center fallback in overlay mode');
   await doubleTap(420, 70, (event) => event.scale === 1, 'reset in overlay mode');
+  const wideFit = (1024 - 24) / 920;
+  await doubleTap(420, 560, (event) => Math.abs(event.scale - wideFit) < 0.001 &&
+    Math.abs(event.x - (512 - 512 / wideFit)) < 2, 'exact fit below 1.5× for a wide column');
+  await doubleTap(420, 560, (event) => event.scale === 1, 'reset after wide fit');
+  await doubleTap(420, 630, (event) => event.scale === 2 && Math.abs(event.x - 164) < 2,
+    'tap-centered fallback instead of a barely perceptible fit');
 });
 
 test('overlay fills the viewport, navigates history, scrolls vertically, and survives reload', async (t) => {
