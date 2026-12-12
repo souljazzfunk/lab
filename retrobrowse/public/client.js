@@ -161,7 +161,7 @@
   function applyState(state) {
     var showWelcome = state.welcome && welcome.hidden;
     welcome.hidden = !state.welcome;
-    if (currentUrl !== state.url || pageScale !== (state.scale || 1)) clearZoomPreview();
+    if (currentUrl !== state.url) clearZoomPreview();
     currentUrl = state.url;
     pageScale = state.scale || 1;
     updateBookmarkToggle();
@@ -320,8 +320,9 @@
     if (!pendingFrame || decoding) return;
     decoding = true;
     var current = generation;
+    var preview = pendingFrame.preview;
     var image = new Image();
-    var url = URL.createObjectURL(pendingFrame);
+    var url = URL.createObjectURL(pendingFrame.blob);
     pendingFrame = null;
     function done() {
       URL.revokeObjectURL(url);
@@ -335,6 +336,7 @@
         frameWidth = image.naturalWidth / dpr;
         frameHeight = image.naturalHeight / dpr;
         context.drawImage(image, 0, 0);
+        if (zoomPreview && zoomPreview === preview) clearZoomPreview();
       }
       done();
     };
@@ -427,6 +429,7 @@
     var channel = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/session');
     var restore = savedTabs;
     var lastError = '';
+    var markedFrame;
     socket = channel;
     connectTimer = setTimeout(function () { disconnect(channel, lastError); }, 30000);
     channel.binaryType = 'blob';
@@ -434,7 +437,7 @@
       if (channel !== socket) return;
       if (typeof event.data !== 'string') {
         if (restoring && restore) return;
-        pendingFrame = event.data;
+        pendingFrame = { blob: event.data, preview: markedFrame };
         draw();
         return;
       }
@@ -466,7 +469,11 @@
         latestState = msg;
         if (!restoring && msg.tab === activeTab) applyState(msg);
       } else if (msg.type === 'zoom-preview') {
-        if (!restoring && msg.tab === activeTab && !gesture) previewZoom(msg);
+        if (!restoring && msg.tab === activeTab && !gesture && frameWidth) previewZoom(msg);
+      } else if (msg.type === 'zoom-frame') {
+        markedFrame = msg.id;
+      } else if (msg.type === 'zoom-cancel') {
+        if (zoomPreview === msg.id) clearZoomPreview();
       } else if (msg.type === 'pong') {
         clearTimeout(pingTimer);
         pingTimer = null;
@@ -499,7 +506,6 @@
 
   function clearZoomPreview() {
     if (!zoomPreview) return;
-    clearTimeout(zoomPreview);
     zoomPreview = null;
     canvas.style.transform = '';
   }
@@ -520,7 +526,7 @@
     if (factor > 1) left = Math.max(bounds.width * (1 - factor), Math.min(0, left));
     canvas.style.transformOrigin = x + 'px ' + y + 'px';
     canvas.style.transform = 'translateX(' + (left + x * (factor - 1)) + 'px) scale(' + factor + ')';
-    zoomPreview = setTimeout(clearZoomPreview, 450);
+    zoomPreview = msg.id;
   }
 
   function finishTap(tap) {
@@ -572,7 +578,12 @@
     if (focused === overlayEnter || overlay.contains(focused)) focused.blur();
   }
 
-  canvas.addEventListener('touchstart', function (event) {
+  function hitsPage(event) {
+    return event.target === canvas || event.target === screen;
+  }
+
+  screen.addEventListener('touchstart', function (event) {
+    if (!hitsPage(event)) return;
     // iOS 12 does not support touch-action: none for drag gestures.
     event.preventDefault();
     blurOverlayButton();
@@ -604,7 +615,8 @@
     }, 550);
   }, { passive: false });
 
-  canvas.addEventListener('touchmove', function (event) {
+  screen.addEventListener('touchmove', function (event) {
+    if (!hitsPage(event)) return;
     event.preventDefault();
     lastTouch = Date.now();
     if (!gesture) return;
@@ -622,7 +634,8 @@
     gesture.last = next;
   }, { passive: false });
 
-  canvas.addEventListener('touchend', function (event) {
+  screen.addEventListener('touchend', function (event) {
+    if (!hitsPage(event)) return;
     event.preventDefault();
     lastTouch = Date.now();
     if (gesture && gesture.pinch) {
@@ -634,35 +647,39 @@
     } else if (gesture && !gesture.dragged && !gesture.pressed) finishTap(gesture.start);
     stopGesture();
   }, { passive: false });
-  canvas.addEventListener('touchcancel', function () {
+  screen.addEventListener('touchcancel', function (event) {
+    if (!hitsPage(event)) return;
     stopGesture();
     clearTapGesture();
   });
   ['gesturestart', 'gesturechange'].forEach(function (type) {
     document.addEventListener(type, function (event) { event.preventDefault(); }, { passive: false });
   });
-  canvas.addEventListener('mousedown', function (event) {
+  screen.addEventListener('mousedown', function (event) {
+    if (!hitsPage(event)) return;
     event.preventDefault();
     blurOverlayButton();
   });
-  canvas.addEventListener('click', function (event) {
-    if (!frameWidth || Date.now() - lastTouch <= 500) return;
+  screen.addEventListener('click', function (event) {
+    if (!hitsPage(event) || !frameWidth || Date.now() - lastTouch <= 500) return;
     var pos = point(event);
     pos.newTab = event.ctrlKey || event.metaKey;
     queueInput('tap', pos);
   });
-  canvas.addEventListener('auxclick', function (event) {
-    if (event.button !== 1 || !frameWidth) return;
+  screen.addEventListener('auxclick', function (event) {
+    if (!hitsPage(event) || event.button !== 1 || !frameWidth) return;
     event.preventDefault();
     var pos = point(event);
     pos.button = 'middle';
     queueInput('tap', pos);
   });
-  canvas.addEventListener('contextmenu', function (event) {
+  screen.addEventListener('contextmenu', function (event) {
+    if (!hitsPage(event)) return;
     event.preventDefault();
     if (frameWidth && Date.now() - lastTouch > 500) queueInput('longpress', point(event));
   });
-  canvas.addEventListener('wheel', function (event) {
+  screen.addEventListener('wheel', function (event) {
+    if (!hitsPage(event)) return;
     event.preventDefault();
     if (!frameWidth) return;
     var pos = point(event);

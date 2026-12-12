@@ -640,6 +640,26 @@ test('double tap fits an article, falls back on blank space, and resets zoom in 
   app = await startServer({ port: 0, executablePath });
   viewer = await chromium.launch({ executablePath, chromiumSandbox: true });
   const page = await viewer.newPage({ viewport: { width: 1024, height: 768 }, hasTouch: true, userAgent: ios12 });
+  let delayZoomFrame = false, releaseZoomFrame, delayedFrames;
+  await page.routeWebSocket('**/session', (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((message) => {
+      if (delayZoomFrame && typeof message === 'string' && JSON.parse(message).type === 'zoom-preview') {
+        delayZoomFrame = false;
+        delayedFrames = [];
+        releaseZoomFrame = () => {
+          const frames = delayedFrames;
+          delayedFrames = null;
+          frames.forEach((part) => ws.send(part));
+        };
+      }
+      if (delayedFrames && (typeof message !== 'string' || JSON.parse(message).type === 'zoom-frame')) {
+        delayedFrames.push(message);
+      } else {
+        ws.send(message);
+      }
+    });
+  });
   await page.goto('http://127.0.0.1:' + app.server.address().port);
   await page.getByText('接続済み', { exact: true }).waitFor();
   await page.locator('#address').fill('http://127.0.0.1:' + fixture.address().port);
@@ -674,8 +694,28 @@ test('double tap fits an article, falls back on blank space, and resets zoom in 
     assert.deepEqual(clicks.slice(start).sort((a, b) => a - b), [x1, x2].sort((a, b) => a - b));
   }
   const fit = (1024 - 24) / 380;
+  const remoteClickStart = clicks.length;
+  delayZoomFrame = true;
   await doubleTap(350, 240, (event) => Math.abs(event.scale - fit) < 0.01 &&
     Math.abs(event.x - (470 - 512 / fit)) < 2 && Math.abs(event.y - (240 - 240 / fit)) < 2, 'fit article');
+  try {
+    await delay(300);
+    await page.mouse.click(350, 240);
+    await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+    await until(() => delayedFrames?.some(Buffer.isBuffer), 'zoomed JPEG held in transit');
+    await delay(275);
+    assert.equal(clicks.length, remoteClickStart + 1, 'synthetic click did not reach the site');
+    assert.notEqual(await page.locator('#frame').evaluate((canvas) => canvas.style.transform), '',
+      'keep the zoom preview until the zoomed JPEG can be drawn');
+    assert.equal(motion.at(-1).scale > 1, true, 'the remote viewport remains zoomed');
+  } finally {
+    releaseZoomFrame();
+  }
+  await page.waitForFunction(() => {
+    const canvas = document.getElementById('frame');
+    const blue = canvas.getContext('2d').getImageData(500, 540, 1, 1).data[2];
+    return canvas.style.transform === '' && blue < 110;
+  });
   await doubleTap(350, 240, (event) => event.scale === 1, 'reset in toolbar mode');
 
   await page.getByRole('button', { name: '全画面モード' }).tap();

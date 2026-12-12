@@ -40,7 +40,7 @@ function restoreUrl(value) {
 async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
   let browser, context, active, viewport, frame, stream, pendingResize = false;
   let state = '', tabState = '', nextTabId = 0, activation = 0, queue = Promise.resolve(), queued = 0, closed = false;
-  let dialogId = 0, pendingDialog;
+  let dialogId = 0, pendingDialog, nextZoomPreview = 0;
   const tabs = new Map();
   let recent = [];
   const restoreEntries = [];
@@ -351,6 +351,13 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
   function markNavigation(tab) {
     tab.navigation++;
     clearSmartTap(tab);
+    cancelZoomPreview(tab);
+  }
+
+  function cancelZoomPreview(tab) {
+    if (!tab.zoomPreview) return;
+    send({ type: 'zoom-cancel', tab: tab.id, id: tab.zoomPreview });
+    tab.zoomPreview = null;
   }
 
   function smartTarget(page, x, y) {
@@ -435,20 +442,29 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
     const scale = before.scale > 1 ? 1 : fits ? Math.min(fit, 4) : 2;
     const originX = scale > 1 && fits ? target.center : x;
     const destX = scale > 1 ? viewport.width / 2 : x;
-    send({ type: 'zoom-preview', tab: tab.id, x: originX, y, destX, factor: scale / before.scale });
-    await zoom(tab, cdp, before, scale, { originX, originY: y, x: destX, y });
+    const id = tab.zoomPreview = ++nextZoomPreview;
+    send({ type: 'zoom-preview', tab: tab.id, id, x: originX, y, destX, factor: scale / before.scale });
+    try {
+      await zoom(tab, cdp, before, scale, { originX, originY: y, x: destX, y });
+    } catch (error) {
+      cancelZoomPreview(tab);
+      throw error;
+    }
   }
 
   async function zoom(tab, cdp, before, scale, { originX, originY, x, y }) {
     tab.zoomChange++;
-    if (scale !== before.scale) await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: scale });
-    const { cssVisualViewport: after, cssLayoutViewport: layout } = await cdp.send('Page.getLayoutMetrics');
-    tab.zoomChange++;
-    tab.scale = after.scale;
-    if (tab !== active || closed) return;
-    const dx = before.pageX + originX / before.scale - (after.pageX + x / after.scale);
-    const dy = before.pageY + originY / before.scale - (after.pageY + y / after.scale);
-    if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) await panViewport(tab.page, layout, dx, dy);
+    try {
+      if (scale !== before.scale) await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: scale });
+      const { cssVisualViewport: after, cssLayoutViewport: layout } = await cdp.send('Page.getLayoutMetrics');
+      tab.scale = after.scale;
+      if (tab !== active || closed) return;
+      const dx = before.pageX + originX / before.scale - (after.pageX + x / after.scale);
+      const dy = before.pageY + originY / before.scale - (after.pageY + y / after.scale);
+      if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) await panViewport(tab.page, layout, dx, dy);
+    } finally {
+      tab.zoomChange++;
+    }
   }
 
   async function capture() {
@@ -458,11 +474,18 @@ async function runSession(ws, dpr, launch, bookmarks, siteStorage) {
         const selected = activation;
         await tab.prepared;
         const size = viewport;
-        const jpeg = activation === selected && !closed &&
+        const zoomChange = tab.zoomChange;
+        const jpeg = activation === selected && !closed && zoomChange % 2 === 0 &&
           await tab.page.screenshot({ type: 'jpeg', quality: 62, timeout: 3000 }).catch(() => null);
-        if (jpeg && !closed && !restoring && activation === selected && size === viewport && !pendingResize && (!frame || !jpeg.equals(frame))) {
+        if (jpeg && !closed && !restoring && activation === selected && size === viewport && !pendingResize &&
+            zoomChange === tab.zoomChange && ws.readyState === WebSocket.OPEN &&
+            (tab.zoomPreview || !frame || !jpeg.equals(frame))) {
           frame = jpeg;
-          if (ws.readyState === WebSocket.OPEN) ws.send(jpeg);
+          if (tab.zoomPreview) {
+            send({ type: 'zoom-frame', tab: tab.id, id: tab.zoomPreview });
+            tab.zoomPreview = null;
+          }
+          ws.send(jpeg);
         }
         if (!closed) await reportState(tab);
       }
