@@ -205,7 +205,7 @@ function startServer({
       const failures = previous && now - previous.lastFailure < 15 * 60 * 1000 ? previous.count : 0;
       if (failures && previous.retryAt > now) {
         res.setHeader('Retry-After', Math.ceil((previous.retryAt - now) / 1000));
-        return renderLogin(429, 'ログインの試行回数が多すぎます。時間をおいて再試行してください。');
+        return renderLogin(429, 'Too many sign-in attempts. Try again later.');
       }
       const submitted = new URLSearchParams(Buffer.concat(chunks).toString()).get('password') || '';
       if (!timingSafeEqual(digest(submitted), passwordHash)) {
@@ -230,7 +230,7 @@ function startServer({
       return finish(204);
     }
     if (pathname === '/login') {
-      return renderLogin(200, req.url === '/login?error=1' ? 'パスワードが違います。もう一度入力してください。' : '');
+      return renderLogin(200, req.url === '/login?error=1' ? 'Incorrect password. Try again.' : '');
     }
     if (pathname === '/') {
       if (!authorized(req)) {
@@ -259,7 +259,7 @@ function startServer({
     wsServer.handleUpgrade(req, socket, head, (ws) => {
       ws.on('error', () => ws.terminate());
       if (sessions.size >= maxSessions) {
-        ws.send(JSON.stringify({ type: 'error', message: '接続数の上限です。別の画面を閉じてください。' }));
+        ws.send(JSON.stringify({ type: 'error', message: 'Connection limit reached. Close another RetroBrowse window.' }));
         ws.close(1013);
         return;
       }
