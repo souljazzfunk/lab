@@ -11,6 +11,12 @@ struct Recognition {
               let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: language))
         else { throw AudioError.unavailable }
         let transcriber = SpeechTranscriber(locale: locale, preset: .timeIndexedProgressiveTranscription)
+        let reserved = await AssetInventory.reservedLocales
+        if reserved.count >= AssetInventory.maximumReservedLocales, !reserved.contains(locale),
+           await AssetInventory.status(forModules: [transcriber]) != .installed,
+           let unused = reserved.first {
+            await AssetInventory.release(reservedLocale: unused)
+        }
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
             await downloading()
             try await request.downloadAndInstall()
