@@ -7,11 +7,12 @@
     <key>CFBundleName</key><string>EchoLine</string>
     <key>CFBundleIconFile</key><string>EchoLine.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleShortVersionString</key><string>1.1</string>
+    <key>CFBundleVersion</key><string>2</string>
     <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>LSUIElement</key><true/>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>Macで再生中の音声をこのMac上で字幕に変換し、直近60秒を聞き直せるようにします。</string>
+    <string>EchoLine transcribes system audio on this Mac and keeps the last 60 seconds in memory for replay.</string>
 </dict>
 </plist>

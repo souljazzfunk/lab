@@ -38,8 +38,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         view.sizingOptions = []
         panel.contentView = view
         position(reset: true)
-        session.$history.combineLatest(session.$size).receive(on: RunLoop.main)
-            .sink { [weak self] expanded, _ in
+        session.$history.combineLatest(session.$size, session.$settings).receive(on: RunLoop.main)
+            .sink { [weak self] expanded, _, _ in
                 guard let self else { return }
                 self.position(reset: false)
                 if expanded {
@@ -76,16 +76,16 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             return entry
         }
         menu.autoenablesItems = false
-        _ = add(panel.isVisible ? "字幕を隠す" : "字幕を表示", #selector(togglePanel))
-        _ = add("画面下に戻す", #selector(resetPanel))
-        let pass = add("クリックを背後のアプリに通す", #selector(toggleClicks))
+        _ = add(panel.isVisible ? String(localized: "Hide Captions") : String(localized: "Show Captions"), #selector(togglePanel))
+        _ = add(String(localized: "Move to Bottom of Screen"), #selector(resetPanel))
+        let pass = add(String(localized: "Pass Clicks Through to Other Apps"), #selector(toggleClicks))
         pass.state = panel.ignoresMouseEvents ? .on : .off
         menu.addItem(.separator())
-        add(session.phase == .idle ? "字幕を開始" : "字幕を停止", #selector(toggleCapture))
+        add(session.phase == .idle ? String(localized: "Start Captions") : String(localized: "Stop Captions"), #selector(toggleCapture))
             .isEnabled = session.phase != .stopping
-        add("10秒前から聞き直す", #selector(rewind)).isEnabled = session.canReplay
+        add(String(localized: "Replay Last 10 Seconds"), #selector(rewind)).isEnabled = session.canReplay
         menu.addItem(.separator())
-        _ = add("EchoLineを終了", #selector(quit))
+        _ = add(String(localized: "Quit EchoLine"), #selector(quit))
     }
 
     @objc private func togglePanel() {

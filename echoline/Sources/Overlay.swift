@@ -2,6 +2,32 @@ import SwiftUI
 
 private let mint = Color(red: 0.46, green: 0.94, blue: 0.81)
 
+private struct DragArea: NSViewRepresentable {
+    final class Handle: NSView {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+    }
+
+    func makeNSView(context: Context) -> Handle { Handle() }
+    func updateNSView(_ nsView: Handle, context: Context) {}
+}
+
+private struct SpeakerLabel: View {
+    let id: Int
+    private let colors = [mint, Color.orange, Color.cyan, Color.pink, Color.yellow, Color.purple]
+
+    var body: some View {
+        let tint = colors[(id - 1) % colors.count]
+        Text(String(format: String(localized: "Speaker %d"), id))
+            .font(.system(size: 12, weight: .bold, design: .rounded))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(tint.opacity(0.15), in: Capsule())
+            .fixedSize()
+    }
+}
+
 private struct LatestLines: TextRenderer {
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
         for line in layout.suffix(2) { context.draw(line) }
@@ -41,11 +67,11 @@ private struct History: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack {
-                Label("字幕履歴", systemImage: "clock.arrow.circlepath")
+                Label(String(localized: "Caption history"), systemImage: "clock.arrow.circlepath")
                     .font(.headline)
                 Spacer()
-                Text("直近60秒を再生できます").foregroundStyle(.secondary)
-                Button("最新に戻る", action: session.showHistory)
+                Text(String(localized: "Replay the last 60 seconds")).foregroundStyle(.secondary)
+                Button(String(localized: "Back to live"), action: session.showHistory)
                     .buttonStyle(.plain).foregroundStyle(mint)
             }
             .padding(.horizontal, 10)
@@ -58,15 +84,16 @@ private struct History: View {
                                     .font(.system(size: 12, design: .monospaced))
                                     .foregroundStyle(line.id == session.focus ? mint : .white.opacity(0.6))
                                     .padding(.top, 6)
+                                if let id = line.speaker { SpeakerLabel(id: id).padding(.top, 3) }
                                 Text(line.text)
                                     .font(.system(size: max(16, session.size * 0.72)))
                                     .lineSpacing(3)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.top, 2)
-                                IconButton("play.fill", "ここを聞き直す") { session.replay(line) }
+                                IconButton("play.fill", String(localized: "Replay this line")) { session.replay(line) }
                                     .disabled(!session.available(line))
-                                IconButton("doc.on.doc", "字幕をコピー") {
+                                IconButton("doc.on.doc", String(localized: "Copy caption")) {
                                     NSPasteboard.general.clearContents()
                                     NSPasteboard.general.setString(line.text, forType: .string)
                                 }
@@ -108,7 +135,7 @@ struct Overlay: View {
                 }
             }
             .animation(.easeOut(duration: 0.11), value: session.level)
-            Text(session.monitoring ? "LIVE" : "EchoLine")
+            Text(session.monitoring ? String(localized: "LIVE") : "EchoLine")
                 .font(.system(size: 13, weight: .bold, design: .rounded))
                 .tracking(0.5)
             if session.monitoring {
@@ -117,23 +144,35 @@ struct Overlay: View {
             }
         }
         .foregroundStyle(mint)
-        .gesture(WindowDragGesture())
-        .help("ドラッグで移動")
     }
 
     private var controls: some View {
         HStack(spacing: 5) {
-            status
-            Spacer(minLength: 4)
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.65))
+                status
+                Spacer(minLength: 4)
+                if session.speakerError {
+                    Image(systemName: "person.crop.circle.badge.exclamationmark")
+                        .foregroundStyle(.orange)
+                } else if let id = session.transcript.lines.last?.speaker, !session.liveText.isEmpty {
+                    SpeakerLabel(id: id)
+                }
+            }
+            .frame(height: 32)
+            .overlay(DragArea())
+            .help(session.speakerError ? String(localized: "Speaker labels unavailable") : String(localized: "Drag to move"))
             if session.playing != nil {
                 Button(action: session.stopReplay) {
-                    Label("再生停止", systemImage: "stop.fill").foregroundStyle(mint)
+                    Label(String(localized: "Stop replay"), systemImage: "stop.fill").foregroundStyle(mint)
                 }.buttonStyle(.plain)
             } else {
-                IconButton("gobackward.10", "直前の10秒を聞き直す", action: session.rewind)
+                IconButton("gobackward.10", String(localized: "Replay the last 10 seconds"), action: session.rewind)
                     .disabled(!session.canReplay)
             }
-            IconButton("clock.arrow.circlepath", "字幕履歴を切り替える", action: session.showHistory)
+            IconButton("clock.arrow.circlepath", String(localized: "Toggle caption history"), action: session.showHistory)
                 .foregroundStyle(session.history ? mint : .white)
                 .disabled(!session.hasHistory)
             Divider().frame(height: 16).padding(.horizontal, 5)
@@ -157,34 +196,28 @@ struct Overlay: View {
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .disabled(session.phase != .idle && !session.monitoring)
-            .help("音声の言語")
+            .help(String(localized: "Spoken language"))
+            IconButton("slider.horizontal.3", String(localized: "Appearance")) { session.settings.toggle() }
+                .foregroundStyle(session.settings ? mint : .white)
             Menu {
-                Button("文字を大きく") { session.size += 2 }.disabled(session.size >= 39)
-                Button("文字を小さく") { session.size -= 2 }.disabled(session.size <= 17)
-                Picker("背景の濃さ", selection: $opacity) {
-                    Text("薄い").tag(0.65)
-                    Text("標準").tag(0.88)
-                    Text("濃い").tag(0.98)
-                }
-                Divider()
-                Button("録音の許可を確認…") {
+                Button(String(localized: "Recording Permissions…")) {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
                         NSWorkspace.shared.open(url)
                     }
                 }
-                Button("履歴と音声を消去", action: session.clear)
+                Button(String(localized: "Clear Captions and Audio"), action: session.clear)
                     .disabled(session.phase != .idle)
-                Button("EchoLineを終了") { NSApp.terminate(nil) }
+                Button(String(localized: "Quit EchoLine")) { NSApp.terminate(nil) }
             } label: {
-                Image(systemName: "slider.horizontal.3").frame(width: 24)
+                Image(systemName: "ellipsis").frame(width: 24)
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .help("字幕の設定")
+            .help("More options")
             Button(action: session.toggle) {
                 HStack(spacing: 5) {
                     Image(systemName: session.phase == .idle ? "play.fill" : "stop.fill")
                         .font(.system(size: 10))
-                    Text(session.phase == .idle ? "開始" : "停止").fontWeight(.semibold)
+                    Text(session.phase == .idle ? String(localized: "Start") : String(localized: "Stop")).fontWeight(.semibold)
                 }
                 .foregroundStyle(session.phase == .idle ? .black : .white)
                 .padding(.horizontal, 13).frame(height: 28)
@@ -192,9 +225,33 @@ struct Overlay: View {
             }
             .buttonStyle(.plain)
             .disabled(session.phase == .stopping)
-            IconButton("xmark", "隠す（メニューバーから再表示）", action: hide)
+            IconButton("xmark", String(localized: "Hide (show again from the menu bar)"), action: hide)
         }
         .frame(height: 32)
+    }
+
+    private var appearance: some View {
+        HStack(spacing: 12) {
+            Text("Background opacity")
+            Slider(value: $opacity, in: 0...1, step: 0.01)
+                .accessibilityLabel("Background opacity")
+            Text(opacity.formatted(.percent.precision(.fractionLength(0))))
+                .monospacedDigit().frame(width: 48)
+            Divider().frame(height: 20)
+            Text("Text size")
+            Slider(value: $session.size, in: 17...39, step: 1)
+                .accessibilityLabel("Text size")
+            Text("\(Int(session.size))").monospacedDigit().frame(width: 22)
+            Button("Reset") {
+                opacity = 0.88
+                session.size = 25
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 42)
+        .background(.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.vertical, 6)
+        .frame(height: 54)
     }
 
     @ViewBuilder private var subtitles: some View {
@@ -202,7 +259,7 @@ struct Overlay: View {
             HStack {
                 Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
                 Text(error).font(.system(size: 14)).lineLimit(3)
-                IconButton("xmark", "閉じる") { session.error = nil }
+                IconButton("xmark", String(localized: "Dismiss")) { session.error = nil }
             }
         } else if !session.liveText.isEmpty && (session.monitoring || session.phase == .idle) {
             Text(session.liveText)
@@ -210,6 +267,7 @@ struct Overlay: View {
                 .lineSpacing(3)
                 .multilineTextAlignment(.center)
                 .textRenderer(LatestLines())
+                .shadow(color: .black, radius: 2, y: 1)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxHeight: session.size * 2.85, alignment: .bottom)
                 .clipped()
@@ -217,7 +275,7 @@ struct Overlay: View {
             VStack(spacing: 5) {
                 Text(session.status).font(.system(size: 17, weight: .medium))
                 if session.phase == .idle {
-                    Text("音声の言語を選んで「開始」をクリック")
+                    Text(String(localized: "Choose the spoken language and click Start"))
                         .font(.system(size: 13)).foregroundStyle(.secondary)
                 }
             }
@@ -228,6 +286,7 @@ struct Overlay: View {
     var body: some View {
         VStack(spacing: 0) {
             controls
+            if session.settings { appearance }
             if session.history { History(session: session) }
             subtitles.frame(maxWidth: .infinity, maxHeight: .infinity)
         }

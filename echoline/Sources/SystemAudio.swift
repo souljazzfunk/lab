@@ -6,10 +6,10 @@ enum AudioError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .capture: "音声を取得できません。システム設定の「画面収録とシステムオーディオ録音」で許可してから再開してください。"
-        case .format: "音声の変換に失敗しました。出力デバイスを確認してください。"
-        case .overload: "音声の処理が追いつきませんでした。もう一度開始してください。"
-        case .unavailable: "このMacでは選択した言語の音声認識が使えません。"
+        case .capture: String(localized: "Allow EchoLine in System Settings → Screen & System Audio Recording, then restart captions.")
+        case .format: String(localized: "Audio conversion failed. Check the output device.")
+        case .overload: String(localized: "Audio processing fell behind. Start captions again.")
+        case .unavailable: String(localized: "This Mac cannot transcribe the selected language.")
         }
     }
 }

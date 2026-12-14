@@ -1,0 +1,1 @@
+"NSAudioCaptureUsageDescription" = "EchoLine transcribes system audio on this Mac and keeps the last 60 seconds in memory for replay.";

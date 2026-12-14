@@ -20,6 +20,8 @@ final class Session: ObservableObject {
     @Published var level: Float = 0
     @Published var error: String?
     @Published var history = false
+    @Published var settings = false
+    @Published var speakerError = false
     @Published var focus: Double?
     @Published var playing: Double?
     @Published var lastSound = 0.0
@@ -28,26 +30,27 @@ final class Session: ObservableObject {
     private let player = ReplayPlayer()
     private var task: Task<Void, Never>?
     private var recording: ReplayBuffer?
+    private var tracker: SpeakerTracker?
     private var origin = 0.0
     private var restart = false
 
     var canReplay: Bool { recording != nil && time > origin + 0.15 }
     var hasHistory: Bool { !transcript.lines.isEmpty }
     var monitoring: Bool { phase == .live }
-    var height: Double { 88 + size * 2.85 + (history ? 260 : 0) }
+    var height: Double { 88 + size * 2.85 + (history ? 260 : 0) + (settings ? 54 : 0) }
 
     var status: String {
         switch phase {
-        case .preparing: "音声認識を準備中…"
-        case .downloading: "Appleの音声認識モデルをダウンロード中…"
-        case .stopping: "最後の字幕を確定中…"
+        case .preparing: String(localized: "Preparing speech recognition…")
+        case .downloading: String(localized: "Downloading the speech model from Apple…")
+        case .stopping: String(localized: "Finishing the last caption…")
         case .live:
             if time - lastSound > 8 {
-                "音声を待っています。音が出ている場合は録音の許可を確認してください。"
+                String(localized: "Waiting for audio. If you hear sound, check recording permissions.")
             } else {
-                "Macで再生中の音声を待っています…"
+                String(localized: "Listening for audio on your Mac…")
             }
-        case .idle: "Macで再生する動画や通話に字幕をつけます"
+        case .idle: String(localized: "Live captions for videos and calls on your Mac")
         }
     }
 
@@ -88,6 +91,8 @@ final class Session: ObservableObject {
                 lastSound = origin
                 recording = pipeline.replay
                 phase = .live
+                let labels = Task { await self.followSpeakers(pipeline.replay) }
+                defer { labels.cancel() }
                 try await speech.run(audio: audio, pipeline: pipeline) { seconds, peak in
                     self.time = self.origin + seconds
                     self.level = peak
@@ -96,6 +101,11 @@ final class Session: ObservableObject {
                     let lines = Caption.lines(from: result, offset: self.origin)
                     self.transcript.receive(lines, from: self.origin + result.range.start.seconds,
                                             final: result.isFinal)
+                }
+                labels.cancel()
+                await labels.value
+                if let tracker, let turns = try? await tracker.analyze(pipeline.replay, origin: origin) {
+                    transcript.assign(turns)
                 }
             } catch {
                 if !Task.isCancelled { self.error = error.localizedDescription }
@@ -110,6 +120,27 @@ final class Session: ObservableObject {
                 restart = false
                 start()
             }
+        }
+    }
+
+    private func followSpeakers(_ audio: ReplayBuffer) async {
+        speakerError = false
+        do {
+            if tracker == nil {
+                let loaded = try await SpeakerTracker.load()
+                try Task.checkCancellation()
+                tracker = loaded
+            }
+            guard let tracker else { return }
+            while !Task.isCancelled {
+                try await Task.sleep(for: .seconds(1))
+                if time - lastSound > 10 { continue }
+                let turns = try await tracker.analyze(audio, origin: origin)
+                try Task.checkCancellation()
+                transcript.assign(turns)
+            }
+        } catch {
+            if !Task.isCancelled { speakerError = true }
         }
     }
 
@@ -170,6 +201,8 @@ final class Session: ObservableObject {
         guard phase == .idle else { return }
         stopReplay()
         recording = nil
+        tracker = nil
+        speakerError = false
         transcript = Transcript()
         origin = 0
         time = 0

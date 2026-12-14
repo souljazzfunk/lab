@@ -17,6 +17,21 @@ struct Checks {
         precondition(transcript.at(1.2) == second)
         precondition(transcript.liveText(since: 1) == second.text)
 
+        var conversation = Transcript()
+        let exchange = Caption(start: 0, end: 3, text: "Hello. Hi!", words: [
+            .init(start: 0, end: 1, text: "Hello."), .init(start: 2, end: 3, text: " Hi!")
+        ])
+        let turns = [SpeakerTurn(start: 0, end: 1.2, speaker: 1),
+                     SpeakerTurn(start: 1.7, end: 3, speaker: 2)]
+        conversation.receive([exchange], from: 0, final: false)
+        conversation.assign(turns)
+        precondition(conversation.lines.map(\.speaker) == [1, 2])
+        precondition(conversation.liveText(since: 0) == "Hi!")
+        conversation.receive([exchange], from: 0, final: true)
+        precondition(conversation.lines.map(\.text) == ["Hello.", "Hi!"])
+        conversation.assign([SpeakerTurn(start: 0, end: 3, speaker: 1)])
+        precondition(conversation.lines.map(\.text) == ["Hello. Hi!"])
+
         for i in 2...1_020 {
             let line = Caption(start: Double(i), end: Double(i + 1), text: "Line \(i)")
             transcript.receive([line], from: line.start, final: true)
