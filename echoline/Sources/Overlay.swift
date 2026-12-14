@@ -1,6 +1,19 @@
 import SwiftUI
 
 private let mint = Color(red: 0.46, green: 0.94, blue: 0.81)
+private let speakerColors: [Color] = [
+    mint,
+    Color(red: 1.00, green: 0.73, blue: 0.41),
+    Color(red: 0.51, green: 0.81, blue: 1.00),
+    Color(red: 1.00, green: 0.62, blue: 0.78),
+    Color(red: 1.00, green: 0.90, blue: 0.46),
+    Color(red: 0.80, green: 0.70, blue: 1.00)
+]
+
+private func speakerColor(_ id: Int?) -> Color {
+    guard let id, id > 0 else { return .white }
+    return speakerColors[(id - 1) % speakerColors.count]
+}
 
 private struct DragArea: NSViewRepresentable {
     final class Handle: NSView {
@@ -15,10 +28,9 @@ private struct DragArea: NSViewRepresentable {
 
 private struct SpeakerLabel: View {
     let id: Int
-    private let colors = [mint, Color.orange, Color.cyan, Color.pink, Color.yellow, Color.purple]
 
     var body: some View {
-        let tint = colors[(id - 1) % colors.count]
+        let tint = speakerColor(id)
         Text(String(format: String(localized: "Speaker %d"), id))
             .font(.system(size: 12, weight: .bold, design: .rounded))
             .foregroundStyle(tint)
@@ -87,6 +99,8 @@ private struct History: View {
                                 if let id = line.speaker { SpeakerLabel(id: id).padding(.top, 3) }
                                 Text(line.text)
                                     .font(.system(size: max(16, session.size * 0.72)))
+                                    .foregroundStyle(speakerColor(line.speaker))
+                                    .shadow(color: .black, radius: 2, y: 1)
                                     .lineSpacing(3)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -264,6 +278,7 @@ struct Overlay: View {
         } else if !session.liveText.isEmpty && (session.monitoring || session.phase == .idle) {
             Text(session.liveText)
                 .font(.system(size: session.size, weight: .semibold))
+                .foregroundStyle(speakerColor(session.transcript.lines.last?.speaker))
                 .lineSpacing(3)
                 .multilineTextAlignment(.center)
                 .textRenderer(LatestLines())
