@@ -8,3 +8,4 @@
 - [`bilingual-slides/`](bilingual-slides/): 日英バイリンガルとライト / ダーク切り替えつきのプロ向けスライドを HTML アーティファクトで作るスキル。`/plugin install bilingual-slides@lab` で入る
 - [`prime-filter-extension/`](prime-filter-extension/): Prime Video のウォッチリストをプライム見放題だけに絞り込む Chrome 拡張機能
 - [`retrobrowse/`](retrobrowse/): iOS 12 の Safari から、別の PC の最新 Chromium を使ってウェブを見るリモートブラウザ
+- [`echoline/`](echoline/): Mac の再生音にリアルタイム字幕を重ね、履歴から聞き直せるメニューバーアプリ

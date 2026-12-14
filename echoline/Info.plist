@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>EchoLine</string>
+    <key>CFBundleIdentifier</key><string>com.souljazzfunk.EchoLine</string>
+    <key>CFBundleName</key><string>EchoLine</string>
+    <key>CFBundleIconFile</key><string>EchoLine.icns</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>26.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Macで再生中の音声をこのMac上で字幕に変換し、直近60秒を聞き直せるようにします。</string>
+</dict>
+</plist>
