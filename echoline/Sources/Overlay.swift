@@ -41,8 +41,21 @@ private struct SpeakerLabel: View {
 }
 
 private struct LatestLines: TextRenderer {
+    let height: CGFloat
+
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
-        for line in layout.suffix(2) { context.draw(line) }
+        guard let last = layout.last else { return }
+        let bottom = last.origin.y + last.typographicBounds.descent
+        var first = layout.index(before: layout.endIndex)
+        for index in layout.indices.reversed() {
+            let line = layout[index]
+            let top = line.origin.y - line.typographicBounds.ascent
+            if bottom - top > height { break }
+            first = index
+        }
+        let top = layout[first].origin.y - layout[first].typographicBounds.ascent
+        context.translateBy(x: 0, y: (height - bottom - top) / 2)
+        for line in layout[first...] { context.draw(line) }
     }
 }
 
@@ -129,7 +142,6 @@ private struct History: View {
             }
             Divider()
         }
-        .frame(height: 244)
         .padding(.vertical, 8)
     }
 }
@@ -139,7 +151,7 @@ struct Overlay: View {
     let hide: () -> Void
     @AppStorage("opacity") var opacity = 0.88
 
-    private var status: some View {
+    private func status(compact: Bool) -> some View {
         HStack(spacing: 7) {
             HStack(spacing: 3) {
                 ForEach(0..<5) { i in
@@ -149,10 +161,12 @@ struct Overlay: View {
                 }
             }
             .animation(.easeOut(duration: 0.11), value: session.level)
-            Text(session.monitoring ? String(localized: "LIVE") : "EchoLine")
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-                .tracking(0.5)
-            if session.monitoring {
+            if !compact {
+                Text(session.monitoring ? String(localized: "LIVE") : "EchoLine")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .tracking(0.5)
+            }
+            if session.monitoring && !compact {
                 Text(String(format: "%02d:%02d", Int(session.time) / 60, Int(session.time) % 60))
                     .monospacedDigit().foregroundStyle(.secondary)
             }
@@ -160,13 +174,13 @@ struct Overlay: View {
         .foregroundStyle(mint)
     }
 
-    private var controls: some View {
+    private func controls(compact: Bool) -> some View {
         HStack(spacing: 5) {
             HStack(spacing: 10) {
                 Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.white.opacity(0.65))
-                status
+                status(compact: compact)
                 Spacer(minLength: 4)
                 if session.speakerError {
                     Image(systemName: "person.crop.circle.badge.exclamationmark")
@@ -179,9 +193,14 @@ struct Overlay: View {
             .overlay(DragArea())
             .help(session.speakerError ? String(localized: "Speaker labels unavailable") : String(localized: "Drag to move"))
             if session.playing != nil {
-                Button(action: session.stopReplay) {
-                    Label(String(localized: "Stop replay"), systemImage: "stop.fill").foregroundStyle(mint)
-                }.buttonStyle(.plain)
+                if compact {
+                    IconButton("stop.fill", String(localized: "Stop replay"), action: session.stopReplay)
+                        .foregroundStyle(mint)
+                } else {
+                    Button(action: session.stopReplay) {
+                        Label(String(localized: "Stop replay"), systemImage: "stop.fill").foregroundStyle(mint)
+                    }.buttonStyle(.plain)
+                }
             } else {
                 IconButton("gobackward.10", String(localized: "Replay the last 10 seconds"), action: session.rewind)
                     .disabled(!session.canReplay)
@@ -244,18 +263,26 @@ struct Overlay: View {
         .frame(height: 32)
     }
 
-    private var appearance: some View {
+    private func appearance(compact: Bool) -> some View {
         HStack(spacing: 12) {
-            Text("Background opacity")
+            if compact {
+                Image(systemName: "circle.lefthalf.filled").help("Background opacity")
+            } else {
+                Text("Background opacity")
+            }
             Slider(value: $opacity, in: 0...1, step: 0.01)
                 .accessibilityLabel("Background opacity")
             Text(opacity.formatted(.percent.precision(.fractionLength(0))))
                 .monospacedDigit().frame(width: 48)
             Divider().frame(height: 20)
-            Text("Text size")
-            Slider(value: $session.size, in: 17...39, step: 1)
+            if compact {
+                Image(systemName: "textformat.size").help("Text size")
+            } else {
+                Text("Text size")
+            }
+            Slider(value: $session.size, in: 17...120, step: 1)
                 .accessibilityLabel("Text size")
-            Text("\(Int(session.size))").monospacedDigit().frame(width: 22)
+            Text("\(Int(session.size))").monospacedDigit().frame(width: 30)
             Button("Reset") {
                 opacity = 0.88
                 session.size = 25
@@ -265,7 +292,7 @@ struct Overlay: View {
         .frame(height: 42)
         .background(.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 10))
         .padding(.vertical, 6)
-        .frame(height: 54)
+        .frame(height: session.settingsHeight)
     }
 
     @ViewBuilder private var subtitles: some View {
@@ -276,16 +303,18 @@ struct Overlay: View {
                 IconButton("xmark", String(localized: "Dismiss")) { session.error = nil }
             }
         } else if !session.liveText.isEmpty && (session.monitoring || session.phase == .idle) {
-            Text(session.liveText)
-                .font(.system(size: session.size, weight: .semibold))
-                .foregroundStyle(speakerColor(session.transcript.lines.last?.speaker))
-                .lineSpacing(3)
-                .multilineTextAlignment(.center)
-                .textRenderer(LatestLines())
-                .shadow(color: .black, radius: 2, y: 1)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxHeight: session.size * 2.85, alignment: .bottom)
-                .clipped()
+            GeometryReader { area in
+                Text(session.liveText)
+                    .font(.system(size: session.size, weight: .semibold))
+                    .foregroundStyle(speakerColor(session.transcript.lines.last?.speaker))
+                    .lineSpacing(3)
+                    .multilineTextAlignment(.center)
+                    .textRenderer(LatestLines(height: area.size.height))
+                    .shadow(color: .black, radius: 2, y: 1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
+            }
+            .clipped()
         } else {
             VStack(spacing: 5) {
                 Text(session.status).font(.system(size: 17, weight: .medium))
@@ -299,19 +328,37 @@ struct Overlay: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            controls
-            if session.settings { appearance }
-            if session.history { History(session: session) }
-            subtitles.frame(maxWidth: .infinity, maxHeight: .infinity)
+        GeometryReader { area in
+            let compact = area.size.width < 720
+            VStack(spacing: 0) {
+                controls(compact: compact)
+                if session.settings { appearance(compact: compact) }
+                if session.history {
+                    let available = area.size.height - session.settingsHeight - session.defaultHeight
+                    History(session: session).frame(height: max(session.historyHeight, available))
+                }
+                subtitles.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
         .foregroundStyle(.white)
         .tint(mint)
         .background(Color(red: 0.035, green: 0.055, blue: 0.085).opacity(opacity),
                     in: RoundedRectangle(cornerRadius: 20))
         .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.white.opacity(0.16)))
+        .overlay(alignment: .bottomTrailing) {
+            Path { path in
+                path.move(to: CGPoint(x: 0, y: 10))
+                path.addLine(to: CGPoint(x: 10, y: 0))
+                path.move(to: CGPoint(x: 5, y: 10))
+                path.addLine(to: CGPoint(x: 10, y: 5))
+            }
+            .stroke(.white.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            .frame(width: 10, height: 10).padding(7)
+            .allowsHitTesting(false)
+        }
+        .frame(minWidth: Session.minimumWidth, minHeight: session.minimumHeight)
         .preferredColorScheme(.dark)
     }
 }

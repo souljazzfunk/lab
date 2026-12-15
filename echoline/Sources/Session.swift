@@ -37,7 +37,13 @@ final class Session: ObservableObject {
     var canReplay: Bool { recording != nil && time > origin + 0.15 }
     var hasHistory: Bool { !transcript.lines.isEmpty }
     var monitoring: Bool { phase == .live }
-    var height: Double { 88 + size * 2.85 + (history ? 260 : 0) + (settings ? 54 : 0) }
+
+    static let minimumWidth: Double = 520
+    var settingsHeight: Double { settings ? 54 : 0 }
+    var historyHeight: Double { history ? 260 : 0 }
+    var extraHeight: Double { historyHeight + settingsHeight }
+    var minimumHeight: Double { max(128, 64 + size * 1.5) + extraHeight }
+    var defaultHeight: Double { 88 + size * 2.85 }
 
     var status: String {
         switch phase {
