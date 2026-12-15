@@ -334,8 +334,7 @@ struct Overlay: View {
                 controls(compact: compact)
                 if session.settings { appearance(compact: compact) }
                 if session.history {
-                    let available = area.size.height - session.settingsHeight - session.defaultHeight
-                    History(session: session).frame(height: max(session.historyHeight, available))
+                    History(session: session).frame(height: session.historyHeight)
                 }
                 subtitles.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
