@@ -15,12 +15,23 @@
   var welcome = document.getElementById('welcome');
   var status = document.getElementById('status');
   var tabsButton = document.getElementById('tabs-button');
+  var overlayTabs = document.getElementById('overlay-tabs');
+  var tabCount = document.getElementById('tab-count');
+  var overlayTabCount = document.getElementById('overlay-tab-count');
   var tabList = document.getElementById('tab-list');
   var bookmarkToggle = document.getElementById('bookmark-toggle');
   var bookmarksButton = document.getElementById('bookmarks-button');
   var bookmarksPanel = document.getElementById('bookmarks-panel');
   var bookmarksEmpty = document.getElementById('bookmarks-empty');
   var bookmarkList = document.getElementById('bookmark-list');
+  var dialogShade = document.getElementById('dialog-shade');
+  var dialogForm = document.getElementById('site-dialog');
+  var dialogOrigin = document.getElementById('dialog-origin');
+  var dialogMessage = document.getElementById('dialog-message');
+  var dialogValue = document.getElementById('dialog-value');
+  var dialogCancel = document.getElementById('dialog-cancel');
+  var dialogOK = document.getElementById('dialog-ok');
+  var currentDialog, dialogFocus, dialogComposing = false;
   var bookmarks = [], currentUrl = '';
   var activeTab;
   var socket, ready, dpr, frameWidth, frameHeight, pendingFrame, decoding, generation = 0;
@@ -91,19 +102,39 @@
   }
 
   function showDialog(msg) {
-    var source = !msg.origin || msg.origin === 'null' ? '表示元不明' : msg.origin;
-    var message = '[' + source + '] のメッセージ:\n' + msg.message;
-    var accepted = true;
-    if (msg.kind === 'alert') window.alert(message);
-    else if (msg.kind === 'confirm') accepted = window.confirm(message);
-    else if (msg.kind === 'prompt') {
-      var value = window.prompt(message, msg.defaultValue);
-      accepted = value !== null;
-      if (accepted) eachTextChunk(value, function (part) {
+    currentDialog = msg;
+    dialogFocus = document.activeElement;
+    showTabs(false);
+    showBookmarks(false);
+    dialogOrigin.textContent = !msg.origin || msg.origin === 'null' ? 'Unknown source' : msg.origin;
+    dialogMessage.textContent = msg.message;
+    dialogValue.hidden = msg.kind !== 'prompt';
+    dialogValue.value = msg.defaultValue || '';
+    dialogCancel.hidden = msg.kind === 'alert';
+    dialogShade.hidden = false;
+    (dialogValue.hidden ? dialogOK : dialogValue).focus();
+    if (!dialogValue.hidden) dialogValue.select();
+  }
+
+  function hideDialog() {
+    dialogShade.hidden = true;
+    currentDialog = null;
+    dialogComposing = false;
+    dialogValue.value = '';
+    if (dialogFocus) dialogFocus.focus();
+    dialogFocus = null;
+  }
+
+  function answerDialog(accepted) {
+    if (!currentDialog) return;
+    var msg = currentDialog;
+    if (accepted && msg.kind === 'prompt') {
+      eachTextChunk(dialogValue.value, function (part) {
         send('dialog-answer', { id: msg.id, value: part });
       });
     }
     send('dialog-answer', { id: msg.id, accepted: accepted });
+    hideDialog();
   }
 
   function resize() {
@@ -131,11 +162,11 @@
   function applyState(state) {
     var showWelcome = state.welcome && welcome.hidden;
     welcome.hidden = !state.welcome;
-    if (currentUrl !== state.url || pageScale !== (state.scale || 1)) clearZoomPreview();
+    if (currentUrl !== state.url) clearZoomPreview();
     currentUrl = state.url;
     pageScale = state.scale || 1;
     updateBookmarkToggle();
-    if (showWelcome && bookmarks.length && latestTabs && latestTabs.tabs.some(function (tab) {
+    if (showWelcome && !toolbar.hidden && !currentDialog && bookmarks.length && latestTabs && latestTabs.tabs.some(function (tab) {
       return tab.id === activeTab && tab.url === 'about:blank';
     })) showBookmarks(true);
     if (document.activeElement !== address) {
@@ -144,9 +175,9 @@
     if (editable !== state.editable) {
       editable = state.editable;
       keyboard.setAttribute('aria-pressed', String(editable));
-      if (editable && document.activeElement !== address) openKeyboard();
+      if (editable && !currentDialog && document.activeElement !== address) openKeyboard();
       if (!editable && document.activeElement === typing) typing.blur();
-      status.textContent = editable ? '入力欄を選択中 — キーボードが出ない場合は「⌨ 文字入力」をタップ' : '接続済み';
+      status.textContent = editable ? 'Text field selected — tap the keyboard icon if the keyboard does not appear.' : 'Connected';
     }
   }
 
@@ -154,6 +185,14 @@
     if (open) showBookmarks(false);
     tabList.hidden = !open;
     tabsButton.setAttribute('aria-expanded', String(open));
+    overlayTabs.setAttribute('aria-expanded', String(open));
+  }
+
+  function updateTabButtons(count, disabled) {
+    tabsButton.disabled = overlayTabs.disabled = disabled;
+    tabsButton.setAttribute('aria-label', 'Tabs: ' + count);
+    overlayTabs.setAttribute('aria-label', 'Tabs: ' + count);
+    tabCount.textContent = overlayTabCount.textContent = count;
   }
 
   function showBookmarks(open) {
@@ -165,7 +204,6 @@
   function updateBookmarkToggle() {
     var saved = bookmarks.some(function (bookmark) { return bookmark.url === currentUrl; });
     bookmarkToggle.disabled = !ready || restoring || !/^https?:\/\//i.test(currentUrl) || currentUrl.length > 4096;
-    bookmarkToggle.textContent = saved ? '★' : '☆';
     bookmarkToggle.setAttribute('aria-pressed', String(saved));
   }
 
@@ -203,9 +241,9 @@
         select.appendChild(url);
       }
       var newTab = bookmarkButton('＋', function () { open(true); });
-      newTab.setAttribute('aria-label', label + ' を新しいタブで開く');
+      newTab.setAttribute('aria-label', 'Open ' + label + ' in a new tab');
       var remove = bookmarkButton('×', function () { queueInput('bookmark-remove', { url: bookmark.url }); });
-      remove.setAttribute('aria-label', label + ' をブックマークから削除');
+      remove.setAttribute('aria-label', 'Remove bookmark: ' + label);
       row.appendChild(select);
       row.appendChild(newTab);
       row.appendChild(remove);
@@ -249,10 +287,9 @@
       if (document.activeElement === typing) typing.blur();
       editable = false;
       keyboard.setAttribute('aria-pressed', 'false');
-      if (ready && !restoring) status.textContent = '接続済み';
+      if (ready && !restoring) status.textContent = 'Connected';
     }
-    tabsButton.disabled = restoring || !message.tabs.length;
-    tabsButton.textContent = 'タブ ' + message.tabs.length;
+    updateTabButtons(message.tabs.length, restoring || !message.tabs.length);
     tabList.textContent = '';
     message.tabs.forEach(function (tab) {
       var row = document.createElement('div');
@@ -268,7 +305,7 @@
       var close = document.createElement('button');
       close.type = 'button';
       close.textContent = '×';
-      close.setAttribute('aria-label', tab.title + ' を閉じる');
+      close.setAttribute('aria-label', 'Close tab: ' + tab.title);
       close.disabled = message.tabs.length === 1;
       close.addEventListener('click', function () {
         queueInput('tab-close', { id: tab.id });
@@ -284,8 +321,9 @@
     if (!pendingFrame || decoding) return;
     decoding = true;
     var current = generation;
+    var preview = pendingFrame.preview;
     var image = new Image();
-    var url = URL.createObjectURL(pendingFrame);
+    var url = URL.createObjectURL(pendingFrame.blob);
     pendingFrame = null;
     function done() {
       URL.revokeObjectURL(url);
@@ -299,6 +337,7 @@
         frameWidth = image.naturalWidth / dpr;
         frameHeight = image.naturalHeight / dpr;
         context.drawImage(image, 0, 0);
+        if (zoomPreview && zoomPreview === preview) clearZoomPreview();
       }
       done();
     };
@@ -313,8 +352,9 @@
     showBookmarks(false);
     reconnect.hidden = false;
     tabsButton.disabled = true;
+    overlayTabs.disabled = true;
     showTabs(false);
-    status.textContent = '再接続中…' + (message ? ' ' + message : '');
+    status.textContent = 'Reconnecting…' + (message ? ' ' + message : '');
     retryTimer = setTimeout(connect, retryDelay);
     retryDelay = Math.min(retryDelay * 2, 10000);
   }
@@ -328,6 +368,7 @@
     stopGesture();
     clearTapGesture();
     stopPageScroll();
+    if (currentDialog) hideDialog();
     if (channel.readyState < 2) channel.close();
     retry(message);
   }
@@ -357,8 +398,7 @@
     pageScale = 1;
     currentUrl = '';
     updateBookmarkToggle();
-    tabsButton.disabled = true;
-    tabsButton.textContent = 'タブ 0';
+    updateTabButtons(0, true);
     tabList.textContent = '';
     showTabs(false);
     editable = false;
@@ -368,7 +408,7 @@
     welcome.hidden = true;
     keyboard.setAttribute('aria-pressed', 'false');
     reconnect.hidden = true;
-    status.textContent = retryDelay === 500 ? '接続中…' : '再接続中…';
+    status.textContent = retryDelay === 500 ? 'Connecting…' : 'Reconnecting…';
     var check = request = new XMLHttpRequest();
     check.open('GET', '/session-status', true);
     check.timeout = 5000;
@@ -390,6 +430,7 @@
     var channel = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/session');
     var restore = savedTabs;
     var lastError = '';
+    var markedFrame;
     socket = channel;
     connectTimer = setTimeout(function () { disconnect(channel, lastError); }, 30000);
     channel.binaryType = 'blob';
@@ -397,7 +438,7 @@
       if (channel !== socket) return;
       if (typeof event.data !== 'string') {
         if (restoring && restore) return;
-        pendingFrame = event.data;
+        pendingFrame = { blob: event.data, preview: markedFrame };
         draw();
         return;
       }
@@ -416,7 +457,7 @@
           applyTabs(latestTabs);
           saveTabs(latestTabs);
         }
-        status.textContent = '接続済み';
+        status.textContent = 'Connected';
         bookmarksButton.disabled = false;
         if (latestState && latestState.tab === activeTab) applyState(latestState);
       } else if (msg.type === 'bookmarks') {
@@ -429,7 +470,11 @@
         latestState = msg;
         if (!restoring && msg.tab === activeTab) applyState(msg);
       } else if (msg.type === 'zoom-preview') {
-        if (!restoring && msg.tab === activeTab && !gesture) previewZoom(msg);
+        if (!restoring && msg.tab === activeTab && !gesture && frameWidth) previewZoom(msg);
+      } else if (msg.type === 'zoom-frame') {
+        markedFrame = msg.id;
+      } else if (msg.type === 'zoom-cancel') {
+        if (zoomPreview === msg.id) clearZoomPreview();
       } else if (msg.type === 'pong') {
         clearTimeout(pingTimer);
         pingTimer = null;
@@ -462,7 +507,6 @@
 
   function clearZoomPreview() {
     if (!zoomPreview) return;
-    clearTimeout(zoomPreview);
     zoomPreview = null;
     canvas.style.transform = '';
   }
@@ -483,7 +527,7 @@
     if (factor > 1) left = Math.max(bounds.width * (1 - factor), Math.min(0, left));
     canvas.style.transformOrigin = x + 'px ' + y + 'px';
     canvas.style.transform = 'translateX(' + (left + x * (factor - 1)) + 'px) scale(' + factor + ')';
-    zoomPreview = setTimeout(clearZoomPreview, 450);
+    zoomPreview = msg.id;
   }
 
   function finishTap(tap) {
@@ -535,7 +579,12 @@
     if (focused === overlayEnter || overlay.contains(focused)) focused.blur();
   }
 
-  canvas.addEventListener('touchstart', function (event) {
+  function hitsPage(event) {
+    return event.target === canvas || event.target === screen;
+  }
+
+  screen.addEventListener('touchstart', function (event) {
+    if (!hitsPage(event)) return;
     // iOS 12 does not support touch-action: none for drag gestures.
     event.preventDefault();
     blurOverlayButton();
@@ -567,7 +616,8 @@
     }, 550);
   }, { passive: false });
 
-  canvas.addEventListener('touchmove', function (event) {
+  screen.addEventListener('touchmove', function (event) {
+    if (!hitsPage(event)) return;
     event.preventDefault();
     lastTouch = Date.now();
     if (!gesture) return;
@@ -585,7 +635,8 @@
     gesture.last = next;
   }, { passive: false });
 
-  canvas.addEventListener('touchend', function (event) {
+  screen.addEventListener('touchend', function (event) {
+    if (!hitsPage(event)) return;
     event.preventDefault();
     lastTouch = Date.now();
     if (gesture && gesture.pinch) {
@@ -597,35 +648,39 @@
     } else if (gesture && !gesture.dragged && !gesture.pressed) finishTap(gesture.start);
     stopGesture();
   }, { passive: false });
-  canvas.addEventListener('touchcancel', function () {
+  screen.addEventListener('touchcancel', function (event) {
+    if (!hitsPage(event)) return;
     stopGesture();
     clearTapGesture();
   });
   ['gesturestart', 'gesturechange'].forEach(function (type) {
     document.addEventListener(type, function (event) { event.preventDefault(); }, { passive: false });
   });
-  canvas.addEventListener('mousedown', function (event) {
+  screen.addEventListener('mousedown', function (event) {
+    if (!hitsPage(event)) return;
     event.preventDefault();
     blurOverlayButton();
   });
-  canvas.addEventListener('click', function (event) {
-    if (!frameWidth || Date.now() - lastTouch <= 500) return;
+  screen.addEventListener('click', function (event) {
+    if (!hitsPage(event) || !frameWidth || Date.now() - lastTouch <= 500) return;
     var pos = point(event);
     pos.newTab = event.ctrlKey || event.metaKey;
     queueInput('tap', pos);
   });
-  canvas.addEventListener('auxclick', function (event) {
-    if (event.button !== 1 || !frameWidth) return;
+  screen.addEventListener('auxclick', function (event) {
+    if (!hitsPage(event) || event.button !== 1 || !frameWidth) return;
     event.preventDefault();
     var pos = point(event);
     pos.button = 'middle';
     queueInput('tap', pos);
   });
-  canvas.addEventListener('contextmenu', function (event) {
+  screen.addEventListener('contextmenu', function (event) {
+    if (!hitsPage(event)) return;
     event.preventDefault();
     if (frameWidth && Date.now() - lastTouch > 500) queueInput('longpress', point(event));
   });
-  canvas.addEventListener('wheel', function (event) {
+  screen.addEventListener('wheel', function (event) {
+    if (!hitsPage(event)) return;
     event.preventDefault();
     if (!frameWidth) return;
     var pos = point(event);
@@ -664,7 +719,28 @@
   }
   typing.addEventListener('keydown', forwardKey);
   document.addEventListener('keydown', function (event) {
-    if (event.target === document.body) forwardKey(event);
+    if (!currentDialog && event.target === document.body) forwardKey(event);
+  });
+  dialogForm.addEventListener('submit', function (event) {
+    event.preventDefault();
+    answerDialog(true);
+  });
+  dialogCancel.addEventListener('click', function () { answerDialog(false); });
+  dialogValue.addEventListener('compositionstart', function () { dialogComposing = true; });
+  dialogValue.addEventListener('compositionend', function () { dialogComposing = false; });
+  dialogForm.addEventListener('keydown', function (event) {
+    var key = event.key || legacyKeys[event.keyCode];
+    if (key === 'Escape') {
+      if (dialogComposing || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      answerDialog(dialogCancel.hidden);
+    } else if (key === 'Tab') {
+      var first = !dialogValue.hidden ? dialogValue : !dialogCancel.hidden ? dialogCancel : dialogOK;
+      if ((event.shiftKey && event.target === first) || (!event.shiftKey && event.target === dialogOK)) {
+        event.preventDefault();
+        (event.shiftKey ? dialogOK : first).focus();
+      }
+    }
   });
   keyboard.addEventListener('click', function () {
     if (!ready) return;
@@ -672,6 +748,7 @@
     openKeyboard();
   });
   tabsButton.addEventListener('click', function () { showTabs(tabList.hidden); });
+  overlayTabs.addEventListener('click', function () { showTabs(tabList.hidden); });
   bookmarksButton.addEventListener('click', function () { showBookmarks(bookmarksPanel.hidden); });
   bookmarkToggle.addEventListener('click', function () {
     var saved = bookmarkToggle.getAttribute('aria-pressed') === 'true';
@@ -731,6 +808,7 @@
     showBookmarks(false);
     toolbar.hidden = enabled;
     overlay.hidden = !enabled;
+    document.body.classList.toggle('full-screen', enabled);
     resize();
   }
   function toggleOverlay(enabled) {
