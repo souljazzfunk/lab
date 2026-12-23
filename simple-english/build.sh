@@ -3,8 +3,8 @@
 # 上流の中身は書き換えず、スキルと LICENSE だけを写す。
 # 上流ルートには入れ子の marketplace.json や evals/ があり、yomiyasu と同じく claude.ai の
 # マーケットプレイス同期で skipped になりうるので外す。
-# 上流の plugin.json にある hooks(全セッションでスキルを常時有効にする SessionStart、
-# Write/Edit 後の lint、v3 で入ったプロンプト送信時の lint の UserPromptSubmit)は配らない。
+# 上流の plugin.json にある hooks(Write/Edit 後・応答の終わり・プロンプト送信時に走る lint。
+# スキルを常時有効にする SessionStart は v3.0.2 で上流から消えた)は配らない。
 # スキルだけを入れたいので、マニフェストから hooks を消して写す。
 set -euo pipefail
 

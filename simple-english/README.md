@@ -8,7 +8,7 @@ lab に置いている理由: claude.ai でスキルを GitHub から自動更�
 
 上流との違い:
 
-- 上流の `plugin.json` にある hooks は配らない。全セッションでスキルを常時有効にする SessionStart と、Write/Edit のたびに走る lint で、どちらも claude.ai では動かない。スキルだけが要るので、`build.sh` がマニフェストから `hooks` を消して写す。
+- 上流の `plugin.json` にある hooks は配らない。Write/Edit の後・応答の終わり・プロンプト送信時に走る lint で、claude.ai では動かない(スキルを常時有効にする SessionStart は v3.0.2 で上流から消えた)。スキルだけが要るので、`build.sh` がマニフェストから `hooks` を消して写す。
 - 上流ルートの入れ子の marketplace.json、`evals/`、`tools/` などは配らない。yomiyasu で、上流ルートをそのまま配るとマーケットプレイス同期で skipped になったため。
 
 ## 使う
