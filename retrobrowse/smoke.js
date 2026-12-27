@@ -19,7 +19,7 @@ async function main() {
         '(KHTML, like Gecko) Version/12.1.2 Mobile/15E148 Safari/604.1',
     });
     await page.goto('http://127.0.0.1:' + app.server.address().port);
-    await page.getByText('接続済み', { exact: true }).waitFor();
+    await page.getByText('Connected', { exact: true }).waitFor();
     await page.locator('#address').fill(url);
     await page.locator('#address').press('Enter');
     await page.waitForFunction(() => {
